@@ -58,7 +58,13 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await query;
   if (error) {
-    return NextResponse.json({ error: 'Unable to list rooms' }, { status: 500 });
+    return NextResponse.json({
+      authMode: auth.mode,
+      persisted: false,
+      count: 0,
+      rooms: [],
+      warning: `Supabase query failed: ${error.message}`,
+    });
   }
 
   const baseUrl = getPublicBaseUrl(req);
