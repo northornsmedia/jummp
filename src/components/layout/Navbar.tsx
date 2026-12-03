@@ -4,11 +4,12 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
-import { Menu, X, ArrowRight, Video } from 'lucide-react';
+import { Menu, X, ArrowRight, Video, Code2, BookOpen, FileJson, ChevronDown, Terminal } from 'lucide-react';
 import { createAnonymousMeeting } from '@/lib/meetingSession';
 
 export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [devMenuOpen, setDevMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [creatingMeeting, setCreatingMeeting] = useState(false);
   const pathname = usePathname();
@@ -24,13 +25,35 @@ export default function Navbar() {
   // Close mobile drawer when route changes
   useEffect(() => {
     setMobileMenuOpen(false);
+    setDevMenuOpen(false);
   }, [pathname]);
 
   const navLinks = [
     { name: 'Features', href: '/#features' },
     { name: 'Comparison', href: '/#comparison' },
     { name: 'Pricing', href: '/pricing' },
-    { name: 'Docs', href: '/docs' },
+  ];
+
+  const developerLinks = [
+    {
+      name: 'Developer Portal',
+      description: 'Interactive API explorer, quickstart & embeds',
+      href: '/developers',
+      icon: Terminal,
+    },
+    {
+      name: 'Full Documentation',
+      description: 'REST API v1, Webhooks, LiveKit SFU & Realtime',
+      href: '/docs',
+      icon: BookOpen,
+    },
+    {
+      name: 'OpenAPI 3.1 Spec',
+      description: 'Download machine-readable JSON schema',
+      href: '/api/v1/openapi.json',
+      icon: FileJson,
+      external: true,
+    },
   ];
 
   const startAnonymousMeeting = async () => {
@@ -87,6 +110,76 @@ export default function Navbar() {
                   </Link>
                 );
               })}
+
+              {/* Developer Dropdown */}
+              <div
+                className="relative"
+                onMouseEnter={() => setDevMenuOpen(true)}
+                onMouseLeave={() => setDevMenuOpen(false)}
+              >
+                <Link
+                  href="/developers"
+                  onClick={() => setDevMenuOpen(false)}
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors inline-flex items-center gap-1.5 ${
+                    pathname === '/developers' || pathname === '/docs'
+                      ? 'text-[#0b5cff] bg-blue-50/60 font-semibold'
+                      : 'text-slate-600 hover:text-[#0b5cff] hover:bg-slate-50'
+                  }`}
+                >
+                  <Code2 className="w-4 h-4" />
+                  <span>Developer</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                      devMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </Link>
+
+                {devMenuOpen && (
+                  <div className="absolute left-0 top-full pt-2 w-72 z-50">
+                    <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xl p-2 space-y-1">
+                      {developerLinks.map((item) => {
+                        const Icon = item.icon;
+                        const content = (
+                          <div className="flex items-start gap-3 p-2.5 rounded-xl hover:bg-blue-50/70 transition-colors group">
+                            <div className="p-2 rounded-lg bg-blue-50 text-[#0b5cff] group-hover:bg-[#0b5cff] group-hover:text-white transition-colors">
+                              <Icon className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="text-sm font-semibold text-slate-900 group-hover:text-[#0b5cff]">
+                                {item.name}
+                              </div>
+                              <div className="text-xs text-slate-500 leading-snug">
+                                {item.description}
+                              </div>
+                            </div>
+                          </div>
+                        );
+
+                        return item.external ? (
+                          <a
+                            key={item.name}
+                            href={item.href}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={() => setDevMenuOpen(false)}
+                          >
+                            {content}
+                          </a>
+                        ) : (
+                          <Link
+                            key={item.name}
+                            href={item.href}
+                            onClick={() => setDevMenuOpen(false)}
+                          >
+                            {content}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
             </nav>
 
             {/* Desktop Right CTAs */}
@@ -148,6 +241,32 @@ export default function Navbar() {
                   <span>{link.name}</span>
                 </Link>
               ))}
+              <div className="pt-2 pb-1 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Developer
+              </div>
+              {developerLinks.map((item) =>
+                item.external ? (
+                  <a
+                    key={item.name}
+                    href={item.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-slate-800 hover:bg-blue-50 hover:text-[#0b5cff] transition-colors"
+                  >
+                    <item.icon className="w-4 h-4 text-[#0b5cff]" />
+                    <span>{item.name}</span>
+                  </a>
+                ) : (
+                  <Link
+                    key={item.name}
+                    href={item.href}
+                    className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-slate-800 hover:bg-blue-50 hover:text-[#0b5cff] transition-colors"
+                  >
+                    <item.icon className="w-4 h-4 text-[#0b5cff]" />
+                    <span>{item.name}</span>
+                  </Link>
+                )
+              )}
             </div>
             <div className="pt-3 border-t border-slate-100 flex flex-col gap-2.5">
               <button

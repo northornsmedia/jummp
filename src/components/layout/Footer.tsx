@@ -81,9 +81,19 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/docs" className="text-slate-600 hover:text-[#0b5cff] transition-colors">
-                  API & Webhook Docs
+                <Link href="/developers" className="text-slate-600 hover:text-[#0b5cff] transition-colors">
+                  Developer Portal
                 </Link>
+              </li>
+              <li>
+                <Link href="/docs" className="text-slate-600 hover:text-[#0b5cff] transition-colors">
+                  Full API & Webhook Docs
+                </Link>
+              </li>
+              <li>
+                <a href="/api/v1/openapi.json" target="_blank" rel="noreferrer" className="text-slate-600 hover:text-[#0b5cff] transition-colors">
+                  OpenAPI 3.1 Spec
+                </a>
               </li>
               <li>
                 <Link href="/terms-conditions" className="text-slate-600 hover:text-[#0b5cff] transition-colors">

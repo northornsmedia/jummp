@@ -29,6 +29,7 @@ import Footer from '@/components/layout/Footer';
 import ViewportIndicator from '@/components/common/ViewportIndicator';
 import { useViewport } from '@/hooks/useViewport';
 import MeetingBar from '@/components/meet/MeetingBar';
+import CardDeal, { type DealCard } from '@/components/common/CardDeal';
 
 export default function LandingPage() {
   const { isMobile } = useViewport();
@@ -391,79 +392,101 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* ================= CORE FEATURES GRID ================= */}
-        <section id="features" className="py-16 md:py-24 bg-white">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="text-center max-w-3xl mx-auto mb-16">
+        {/* ================= CORE FEATURES GRID (6-CARD DEAL ANIMATION) ================= */}
+        <div id="features" className="bg-white">
+          <CardDeal
+            columns={3}
+            aspect={0.68}
+            radius={20}
+            length={3.6}
+            tint="#0b5cff"
+            tintInk="#ffffff"
+            headroom={0.24}
+            footroom={0.08}
+            cards={[
+              {
+                icon: Users,
+                title: 'Unlimited Capacity',
+                desc: 'Scale from 50 attendees to 1,000,000+ viewers without bandwidth penalties or seat charges.',
+                color: 'text-blue-600 bg-blue-50',
+              },
+              {
+                icon: Tv,
+                title: 'HD Cloud Streams',
+                desc: 'Crystal-clear 1080p 60fps streaming with adaptive bitrate for viewers on any mobile connection.',
+                color: 'text-indigo-600 bg-indigo-50',
+              },
+              {
+                icon: Radio,
+                title: 'Host Control Center',
+                desc: 'Manage stage spotlights, co-hosts, attendee hand-raises, and moderated Q&A from a single panel.',
+                color: 'text-emerald-600 bg-emerald-50',
+              },
+              {
+                icon: BarChart3,
+                title: 'Real-Time Engagement Tracking',
+                desc: 'Measure exact attendance curves, poll participation rates, and drop-off timestamps instantly.',
+                color: 'text-amber-600 bg-amber-50',
+              },
+              {
+                icon: Clock,
+                title: 'Evergreen Auto-Webinars',
+                desc: 'Record once, schedule automated broadcasts that simulate live sessions with interactive chat cues.',
+                color: 'text-purple-600 bg-purple-50',
+              },
+              {
+                icon: Coins,
+                title: 'Paid Ticket Checkout',
+                desc: 'Sell paid registrations directly through Razorpay, Stripe, or Cashfree with instant payouts.',
+                color: 'text-rose-600 bg-rose-50',
+              },
+            ].map((f): DealCard => {
+              const IconComponent = f.icon;
+              return {
+                label: `${f.title}: ${f.desc}`,
+                content: (
+                  <div
+                    className="h-full w-full p-5 sm:p-6 rounded-[20px] border border-slate-200/80 shadow-xs flex flex-col justify-between"
+                    style={{
+                      backgroundColor: 'var(--deal-bg, #ffffff)',
+                      color: 'var(--deal-ink, #00053d)',
+                    }}
+                  >
+                    <div>
+                      <div
+                        className={`w-11 h-11 rounded-xl flex items-center justify-center mb-4 ${f.color}`}
+                      >
+                        <IconComponent className="w-5 h-5" />
+                      </div>
+                      <h3 className="text-base sm:text-lg font-bold mb-2 leading-snug">
+                        {f.title}
+                      </h3>
+                      <p
+                        className="text-xs sm:text-sm leading-relaxed"
+                        style={{ color: 'var(--deal-mute, #475569)' }}
+                      >
+                        {f.desc}
+                      </p>
+                    </div>
+                  </div>
+                ),
+              };
+            })}
+          >
+            <div className="pointer-events-none max-w-3xl mx-auto px-4 pt-16 sm:pt-20 text-center relative z-10">
               <span className="text-xs font-bold uppercase tracking-wider text-[#0b5cff] bg-blue-50 px-3 py-1 rounded-lg border border-blue-100">
                 Powerful Features
               </span>
-              <h2 className="text-3xl sm:text-4xl font-extrabold text-[#00053d] mt-3">
-                Everything you need to broadcast like a <span className="text-[#0b5cff]">pro</span>.
+              <h2 className="text-2xl sm:text-4xl font-extrabold text-[#00053d] mt-3">
+                Everything you need to broadcast like a{' '}
+                <span className="text-[#0b5cff]">pro</span>.
               </h2>
-              <p className="text-slate-600 mt-3 text-base sm:text-lg">
+              <p className="text-slate-600 mt-2 text-sm sm:text-base">
                 High-performance broadcasting tools crafted for modern presenters, marketers, and educators.
               </p>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {[
-                {
-                  icon: Users,
-                  title: 'Unlimited Capacity',
-                  desc: 'Scale from 50 attendees to 1,000,000+ viewers without bandwidth penalties or seat charges.',
-                  color: 'text-blue-600 bg-blue-50',
-                },
-                {
-                  icon: Tv,
-                  title: 'HD Cloud Streams',
-                  desc: 'Crystal-clear 1080p 60fps streaming with adaptive bitrate for viewers on any mobile connection.',
-                  color: 'text-indigo-600 bg-indigo-50',
-                },
-                {
-                  icon: Radio,
-                  title: 'Host Control Center',
-                  desc: 'Manage stage spotlights, co-hosts, attendee hand-raises, and moderated Q&A from a single panel.',
-                  color: 'text-emerald-600 bg-emerald-50',
-                },
-                {
-                  icon: BarChart3,
-                  title: 'Real-Time Engagement Tracking',
-                  desc: 'Measure exact attendance curves, poll participation rates, and drop-off timestamps instantly.',
-                  color: 'text-amber-600 bg-amber-50',
-                },
-                {
-                  icon: Clock,
-                  title: 'Evergreen Auto-Webinars',
-                  desc: 'Record once, schedule automated broadcasts that simulate live sessions with interactive chat cues.',
-                  color: 'text-purple-600 bg-purple-50',
-                },
-                {
-                  icon: Coins,
-                  title: 'Paid Ticket Checkout',
-                  desc: 'Sell paid registrations directly through Razorpay, Stripe, or Cashfree with instant payouts.',
-                  color: 'text-rose-600 bg-rose-50',
-                },
-              ].map((f, i) => {
-                const IconComponent = f.icon;
-                return (
-                  <div
-                    key={i}
-                    className="p-6 rounded-2xl border border-slate-200/80 hover:border-blue-300 hover:shadow-lg transition-all duration-200 bg-white group flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className={`w-12 h-12 rounded-xl flex items-center justify-center mb-4 ${f.color} group-hover:scale-105 transition-transform`}>
-                        <IconComponent className="w-6 h-6" />
-                      </div>
-                      <h3 className="text-lg font-bold text-[#00053d] mb-2">{f.title}</h3>
-                      <p className="text-sm text-slate-600 leading-relaxed">{f.desc}</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
+          </CardDeal>
+        </div>
 
         {/* ================= PRICING TEASER SECTION ================= */}
         <section id="pricing" className="py-16 md:py-24 bg-slate-50/70 border-t border-slate-100">
