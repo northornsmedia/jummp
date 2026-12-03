@@ -5042,10 +5042,11 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         </header>
 
         {/* Main Lobby Viewport */}
-        <main className="max-w-4xl w-full mx-auto px-4 py-4 sm:py-8 flex-1 flex flex-col md:flex-row items-center justify-center gap-5 sm:gap-8 overflow-y-auto">
-          {/* Left: Camera Preview Card */}
-          <div className="w-full md:w-3/5 space-y-3">
-            <div className="relative aspect-[4/3] sm:aspect-video rounded-3xl bg-slate-900 border border-slate-800/80 overflow-hidden shadow-2xl flex items-center justify-center group">
+        <main className="max-w-5xl w-full mx-auto px-4 py-4 sm:py-8 flex-1 flex items-center justify-center overflow-y-auto">
+          <div className="w-full flex flex-col md:flex-row md:items-stretch items-center justify-center gap-6 sm:gap-8">
+            {/* Left: Camera Preview Card */}
+            <div className="w-full md:w-[62%] flex flex-col justify-between gap-3">
+              <div className="relative aspect-[4/3] md:aspect-auto md:flex-1 md:min-h-[390px] rounded-3xl bg-slate-900 border border-slate-800/80 overflow-hidden shadow-2xl flex items-center justify-center group">
               {camEnabled ? (
                 <video
                   data-self-video="true"
@@ -5128,8 +5129,8 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             </div>
           </div>
 
-          {/* Right: Join Form */}
-          <div className="w-full md:w-2/5 space-y-4 sm:space-y-6 text-center md:text-left">
+            {/* Right: Join Form */}
+            <div className="w-full md:w-[38%] flex flex-col justify-center space-y-4 sm:space-y-5 text-center md:text-left">
             <div>
               {/* Presence Pill */}
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-400 mb-2.5">
@@ -5284,6 +5285,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                 </div>
               </div>
             )}
+          </div>
           </div>
         </main>
 
