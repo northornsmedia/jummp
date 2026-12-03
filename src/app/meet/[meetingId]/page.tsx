@@ -53,6 +53,8 @@ import {
   Share2,
   Link2,
   PictureInPicture2,
+  KeyRound,
+  ChevronDown,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import {
@@ -214,6 +216,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
   const [isHost, setIsHost] = useState(false);
   const [hostToken, setHostToken] = useState<string | null>(null);
   const [hostResolved, setHostResolved] = useState(false);
+  const [showHostPasswordBox, setShowHostPasswordBox] = useState(false);
+  const [hostPasswordInput, setHostPasswordInput] = useState('');
+  const [hostPasswordError, setHostPasswordError] = useState('');
+  const [verifyingHostPassword, setVerifyingHostPassword] = useState(false);
   const [admissionToken, setAdmissionToken] = useState<string | null>(null);
   const [participantId] = useState(() => crypto.randomUUID());
   const [transportMode, setTransportMode] = useState<'checking' | 'livekit' | 'p2p'>('checking');
@@ -4218,6 +4224,66 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
   };
 
   // Join Action - Host joins directly, Guests ALWAYS require host approval
+  const handleHostPasswordJoin = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const pwd = hostPasswordInput.trim();
+    if (!pwd) {
+      setHostPasswordError('Please enter your Host Password');
+      return;
+    }
+
+    setVerifyingHostPassword(true);
+    setHostPasswordError('');
+    try {
+      const name = userName.trim() || 'Host';
+      const res = await fetch(`/api/v1/rooms/${encodeURIComponent(meetingId)}/verify-host`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          room: meetingId,
+          hostPassword: pwd,
+          name,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.valid || !data.hostToken) {
+        setHostPasswordError(data.error || 'Invalid host password');
+        return;
+      }
+
+      saveHostCapability(meetingId, data.hostToken);
+      setHostToken(data.hostToken);
+      setIsHost(true);
+      setUserName(name);
+      setHostPasswordInput('');
+      setShowHostPasswordBox(false);
+
+      triggerHaptic('medium');
+      playChime('admit');
+      setWaitingToJoin(false);
+      setInCall(true);
+      const participant: Participant = {
+        id: data.participantId || 'host-' + Date.now(),
+        name,
+        isHost: true,
+        audioEnabled: micEnabled,
+        videoEnabled: camEnabled,
+        handRaised: false,
+        isScreenSharing: false,
+        joinedAt: Date.now(),
+      };
+      setParticipants((prev) =>
+        prev.filter((p) => p.name.trim().toLowerCase() !== name.toLowerCase() && p.id !== participantId)
+      );
+      channelRef.current?.send('USER_JOINED', participant);
+      upsertParticipant(meetingId, name, 'host', 'admitted').catch(() => {});
+    } catch {
+      setHostPasswordError('Unable to verify host password. Please try again.');
+    } finally {
+      setVerifyingHostPassword(false);
+    }
+  };
+
   const handleJoinClick = () => {
     triggerHaptic('medium');
     const name = userName.trim() || (isHost ? 'Host' : 'Guest User');
@@ -5164,6 +5230,57 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                       <span>Show QR</span>
                     </button>
                   </div>
+
+                  {!isHost && (
+                    <div className="pt-2 border-t border-slate-800/80">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowHostPasswordBox((prev) => !prev);
+                          setHostPasswordError('');
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-900/80 transition-colors"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <KeyRound className="w-3.5 h-3.5 text-blue-400" />
+                          <span>Are you the Host? Enter Host Password</span>
+                        </span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform ${
+                            showHostPasswordBox ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {showHostPasswordBox && (
+                        <form onSubmit={handleHostPasswordJoin} className="mt-2 space-y-2 animate-in fade-in duration-150">
+                          <input
+                            type="password"
+                            value={hostPasswordInput}
+                            onChange={(e) => {
+                              setHostPasswordInput(e.target.value);
+                              if (hostPasswordError) setHostPasswordError('');
+                            }}
+                            placeholder="e.g. WIPA-7K9M2P"
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-white text-xs font-mono focus:border-[#0b5cff] focus:ring-2 focus:ring-blue-500/20 outline-none"
+                          />
+                          {hostPasswordError && (
+                            <p className="text-[11px] text-rose-400 font-medium px-1">
+                              {hostPasswordError}
+                            </p>
+                          )}
+                          <button
+                            type="submit"
+                            disabled={verifyingHostPassword}
+                            className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition-all flex items-center justify-center gap-1.5"
+                          >
+                            <ShieldCheck className="w-4 h-4" />
+                            <span>{verifyingHostPassword ? 'Verifying...' : 'Join as Host'}</span>
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

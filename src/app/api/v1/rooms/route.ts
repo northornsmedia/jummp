@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createMeetingCapability, createMeetingId } from '@/lib/meetingAuth';
 import { getPublicBaseUrl, verifyDeveloperApiKey } from '@/lib/developerAuth';
+import { generateHostPassword, saveRoomHostSecret } from '@/lib/hostPassword';
 import {
   createOrGetMeeting,
   setMeetingWebinarMode,
@@ -157,6 +158,8 @@ export async function POST(req: NextRequest) {
 
     const participantId = crypto.randomUUID();
     const hostToken = createMeetingCapability(room, 'host', participantId, hostName);
+    const hostPassword = generateHostPassword(room);
+    saveRoomHostSecret(room, hostPassword, hostToken);
     const baseUrl = getPublicBaseUrl(req);
 
     let persisted = false;
@@ -188,6 +191,7 @@ export async function POST(req: NextRequest) {
         persisted,
         participantId,
         hostToken,
+        hostPassword,
         joinUrl: `${baseUrl}/meet/${room}`,
         embedUrl: `${baseUrl}/meet/${room}?embed=1`,
         createdAt: dbCreatedAt || new Date().toISOString(),

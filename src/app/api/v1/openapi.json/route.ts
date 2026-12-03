@@ -106,7 +106,7 @@ export async function GET(req: NextRequest) {
             },
           },
           responses: {
-            '201': { description: 'Created room with hostToken, joinUrl, and embedUrl' },
+            '201': { description: 'Created room with hostToken, hostPassword, joinUrl, and embedUrl' },
             '400': { description: 'Invalid request body' },
             '401': { description: 'Unauthorized' },
             '503': { description: 'Signing secret not configured' },
@@ -149,6 +149,35 @@ export async function GET(req: NextRequest) {
           responses: {
             '200': { description: 'Room ended' },
             '401': { description: 'Unauthorized' },
+          },
+        },
+      },
+      '/api/v1/rooms/{roomId}/verify-host': {
+        post: {
+          tags: ['Rooms'],
+          summary: 'Verify hostPassword and issue hostToken + LiveKit host JWT',
+          parameters: [
+            { name: 'roomId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['hostPassword'],
+                  properties: {
+                    room: { type: 'string' },
+                    hostPassword: { type: 'string', example: 'WIPA-7K9M2P' },
+                    name: { type: 'string', example: 'Tim Pohlmann' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': { description: 'Valid host credentials with hostToken and LiveKit JWT' },
+            '401': { description: 'Invalid host password' },
           },
         },
       },

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { AccessToken } from 'livekit-server-sdk';
 import { verifyDeveloperApiKey } from '@/lib/developerAuth';
+import { verifyRoomHostPassword } from '@/lib/hostPassword';
 import { createMeetingCapability, verifyMeetingCapability } from '@/lib/meetingAuth';
 
 export const runtime = 'nodejs';
@@ -35,14 +36,24 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // In sandbox mode (no JUMMP_DEVELOPER_API_KEY configured), issuing a host token requires an existing hostToken
+  // In sandbox mode (no JUMMP_DEVELOPER_API_KEY configured), issuing a host token requires an existing hostToken or valid hostPassword
+  const providedHostPassword =
+    typeof body.hostPassword === 'string' ? body.hostPassword.trim() : undefined;
+
+  if (providedHostPassword && !verifyRoomHostPassword(room, providedHostPassword)) {
+    return NextResponse.json({ error: 'Invalid host password' }, { status: 401 });
+  }
+
   if (auth.mode === 'sandbox' && role === 'host') {
     const hostToken = typeof body.hostToken === 'string' ? body.hostToken : undefined;
-    if (!verifyMeetingCapability(hostToken, room, 'host')) {
+    const hasValidHostAuth =
+      verifyMeetingCapability(hostToken, room, 'host') ||
+      (providedHostPassword ? verifyRoomHostPassword(room, providedHostPassword) : false);
+    if (!hasValidHostAuth) {
       return NextResponse.json(
         {
           error:
-            'Issuing a host token in sandbox mode requires an existing hostToken for that room or a configured JUMMP_DEVELOPER_API_KEY.',
+            'Issuing a host token in sandbox mode requires hostPassword, an existing hostToken for that room, or a configured JUMMP_DEVELOPER_API_KEY.',
         },
         { status: 403 }
       );
