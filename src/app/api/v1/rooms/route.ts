@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createMeetingCapability, createMeetingId } from '@/lib/meetingAuth';
 import { getPublicBaseUrl, verifyDeveloperApiKey } from '@/lib/developerAuth';
@@ -9,6 +10,16 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+function sanitizeSlug(raw: string): string {
+  return raw
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+}
 
 export async function GET(req: NextRequest) {
   const auth = verifyDeveloperApiKey(req);
@@ -35,7 +46,9 @@ export async function GET(req: NextRequest) {
 
   let query = supabase
     .from('meetings')
-    .select('id, code, title, host_name, status, is_locked, active_participants_count, created_at, last_activity_at, ended_at')
+    .select(
+      'id, code, title, host_name, status, scheduled_at, is_locked, active_participants_count, created_at, last_activity_at, ended_at'
+    )
     .order('created_at', { ascending: false })
     .limit(limit);
 
@@ -52,10 +65,13 @@ export async function GET(req: NextRequest) {
   const rooms = (data || []).map((row) => ({
     id: row.id,
     room: row.code,
+    slug: row.code,
     title: row.title,
     hostName: row.host_name,
     status: row.status,
+    isActive: row.status === 'active',
     webinarMode: Boolean(row.is_locked),
+    scheduledAt: row.scheduled_at ?? null,
     activeParticipantsCount: row.active_participants_count ?? 0,
     joinUrl: `${baseUrl}/meet/${row.code}`,
     embedUrl: `${baseUrl}/meet/${row.code}?embed=1`,
@@ -97,26 +113,56 @@ export async function POST(req: NextRequest) {
       ? body.hostName.trim().slice(0, 80)
       : 'API Host';
   const webinarMode = Boolean(body.webinarMode);
-  const scheduledAt =
-    typeof body.scheduledAt === 'string' && body.scheduledAt.trim()
-      ? body.scheduledAt.trim()
-      : undefined;
+
+  let scheduledAt: string | undefined;
+  if (typeof body.scheduledAt === 'string' && body.scheduledAt.trim()) {
+    const parsed = new Date(body.scheduledAt.trim());
+    if (Number.isNaN(parsed.getTime())) {
+      return NextResponse.json(
+        { error: 'Invalid scheduledAt timestamp; expected ISO-8601 date-time string.' },
+        { status: 400 }
+      );
+    }
+    scheduledAt = parsed.toISOString();
+  }
+
+  const requestedSlug =
+    typeof body.slug === 'string' && body.slug.trim() ? sanitizeSlug(body.slug) : '';
 
   try {
-    const room = createMeetingId();
-    const participantId = crypto.randomUUID();
-    const hostToken = createMeetingCapability(room, 'host', participantId, hostName);
-    const baseUrl = getPublicBaseUrl(req);
-
     const supabaseConfigured = Boolean(
       process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
     );
 
+    let room = requestedSlug || createMeetingId();
+
+    if (requestedSlug && supabaseConfigured) {
+      const { data: existing } = await supabase
+        .from('meetings')
+        .select('id')
+        .eq('code', requestedSlug)
+        .maybeSingle();
+
+      if (existing) {
+        const suffix = randomBytes(2).toString('hex');
+        room = `${requestedSlug.slice(0, 59)}-${suffix}`;
+      }
+    }
+
+    const participantId = crypto.randomUUID();
+    const hostToken = createMeetingCapability(room, 'host', participantId, hostName);
+    const baseUrl = getPublicBaseUrl(req);
+
     let persisted = false;
+    let dbCreatedAt: string | undefined;
+    let dbStatus: string = scheduledAt ? 'scheduled' : 'active';
+
     if (supabaseConfigured) {
       const dbRoom = await createOrGetMeeting(room, hostName, title, scheduledAt);
       if (dbRoom) {
         persisted = true;
+        dbCreatedAt = dbRoom.created_at;
+        dbStatus = dbRoom.status;
         if (webinarMode) {
           await setMeetingWebinarMode(room, true).catch(() => false);
         }
@@ -127,15 +173,18 @@ export async function POST(req: NextRequest) {
       {
         authMode: auth.mode,
         room,
+        slug: room,
         title,
         hostName,
+        status: dbStatus,
         webinarMode,
+        scheduledAt: scheduledAt ?? null,
         persisted,
         participantId,
         hostToken,
         joinUrl: `${baseUrl}/meet/${room}`,
         embedUrl: `${baseUrl}/meet/${room}?embed=1`,
-        createdAt: new Date().toISOString(),
+        createdAt: dbCreatedAt || new Date().toISOString(),
       },
       { status: 201 }
     );

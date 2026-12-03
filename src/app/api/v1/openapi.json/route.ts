@@ -95,6 +95,7 @@ export async function GET(req: NextRequest) {
                 schema: {
                   type: 'object',
                   properties: {
+                    slug: { type: 'string', example: 'wipa-5g-patent-race-2026' },
                     title: { type: 'string', example: 'Q4 Product Townhall' },
                     hostName: { type: 'string', example: 'Alex Rivera' },
                     webinarMode: { type: 'boolean', default: false },
