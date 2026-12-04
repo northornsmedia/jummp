@@ -4,6 +4,12 @@ import { createMeetingCapability, createMeetingId } from '@/lib/meetingAuth';
 import { getPublicBaseUrl, verifyDeveloperApiKey } from '@/lib/developerAuth';
 import { generateHostPassword, saveRoomHostSecret } from '@/lib/hostPassword';
 import {
+  createRoomExpiryToken,
+  getRoomExpirationMetadata,
+  isTimestampExpired,
+  saveRoomExpirationMetadata,
+} from '@/lib/roomExpiration';
+import {
   createOrGetMeeting,
   setMeetingWebinarMode,
   supabase,
@@ -69,23 +75,41 @@ export async function GET(req: NextRequest) {
   }
 
   const baseUrl = getPublicBaseUrl(req);
-  const rooms = (data || []).map((row) => ({
-    id: row.id,
-    room: row.code,
-    slug: row.code,
-    title: row.title,
-    hostName: row.host_name,
-    status: row.status,
-    isActive: row.status === 'active',
-    webinarMode: Boolean(row.is_locked),
-    scheduledAt: row.scheduled_at ?? null,
-    activeParticipantsCount: row.active_participants_count ?? 0,
-    joinUrl: `${baseUrl}/meet/${row.code}`,
-    embedUrl: `${baseUrl}/meet/${row.code}?embed=1`,
-    createdAt: row.created_at,
-    lastActivityAt: row.last_activity_at,
-    endedAt: row.ended_at,
-  }));
+  const rooms = (data || []).map((row) => {
+    const meta = getRoomExpirationMetadata(row.code);
+    const record = row as Record<string, unknown>;
+    const expiresAt =
+      (typeof record.expires_at === 'string' ? record.expires_at : null) ??
+      meta?.expiresAt ??
+      null;
+    const durationMinutes =
+      (typeof record.duration_minutes === 'number' ? record.duration_minutes : null) ??
+      meta?.durationMinutes ??
+      null;
+    const expired = row.status === 'expired' || isTimestampExpired(expiresAt);
+    const effectiveStatus = expired ? 'expired' : row.status;
+
+    return {
+      id: row.id,
+      room: row.code,
+      slug: row.code,
+      title: row.title,
+      hostName: row.host_name,
+      status: effectiveStatus,
+      isActive: !expired && row.status === 'active',
+      expired,
+      webinarMode: Boolean(row.is_locked),
+      scheduledAt: row.scheduled_at ?? null,
+      durationMinutes,
+      expiresAt,
+      activeParticipantsCount: row.active_participants_count ?? 0,
+      joinUrl: `${baseUrl}/meet/${row.code}`,
+      embedUrl: `${baseUrl}/meet/${row.code}?embed=1`,
+      createdAt: row.created_at,
+      lastActivityAt: row.last_activity_at,
+      endedAt: row.ended_at,
+    };
+  });
 
   return NextResponse.json({
     authMode: auth.mode,
@@ -133,6 +157,33 @@ export async function POST(req: NextRequest) {
     scheduledAt = parsed.toISOString();
   }
 
+  let durationMinutes: number | undefined;
+  if (body.durationMinutes !== undefined && body.durationMinutes !== null) {
+    const num = Number(body.durationMinutes);
+    if (!Number.isFinite(num) || num <= 0) {
+      return NextResponse.json(
+        { error: 'Invalid durationMinutes; expected a positive number.' },
+        { status: 400 }
+      );
+    }
+    durationMinutes = num;
+  }
+
+  let expiresAt: string | undefined;
+  if (typeof body.expiresAt === 'string' && body.expiresAt.trim()) {
+    const parsed = new Date(body.expiresAt.trim());
+    if (Number.isNaN(parsed.getTime())) {
+      return NextResponse.json(
+        { error: 'Invalid expiresAt timestamp; expected ISO-8601 date-time string.' },
+        { status: 400 }
+      );
+    }
+    expiresAt = parsed.toISOString();
+  } else if (durationMinutes !== undefined) {
+    const baseMs = scheduledAt ? Date.parse(scheduledAt) : Date.now();
+    expiresAt = new Date(baseMs + durationMinutes * 60000).toISOString();
+  }
+
   const requestedSlug =
     typeof body.slug === 'string' && body.slug.trim() ? sanitizeSlug(body.slug) : '';
 
@@ -161,6 +212,26 @@ export async function POST(req: NextRequest) {
     const hostPassword = generateHostPassword(room);
     saveRoomHostSecret(room, hostPassword, hostToken);
     const baseUrl = getPublicBaseUrl(req);
+    const createdAt = new Date().toISOString();
+
+    saveRoomExpirationMetadata({
+      room,
+      title,
+      hostName,
+      webinarMode,
+      scheduledAt: scheduledAt ?? null,
+      durationMinutes: durationMinutes ?? null,
+      expiresAt: expiresAt ?? null,
+      createdAt,
+    });
+
+    const expToken = expiresAt ? createRoomExpiryToken(room, expiresAt) : undefined;
+    const joinUrl = expToken
+      ? `${baseUrl}/meet/${room}?exp=${encodeURIComponent(expToken)}`
+      : `${baseUrl}/meet/${room}`;
+    const embedUrl = expToken
+      ? `${baseUrl}/meet/${room}?embed=1&exp=${encodeURIComponent(expToken)}`
+      : `${baseUrl}/meet/${room}?embed=1`;
 
     let persisted = false;
     let dbCreatedAt: string | undefined;
@@ -178,6 +249,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const expired = isTimestampExpired(expiresAt);
+
     return NextResponse.json(
       {
         authMode: auth.mode,
@@ -185,16 +258,20 @@ export async function POST(req: NextRequest) {
         slug: room,
         title,
         hostName,
-        status: dbStatus,
+        status: expired ? 'expired' : dbStatus,
+        expired,
         webinarMode,
         scheduledAt: scheduledAt ?? null,
+        durationMinutes: durationMinutes ?? null,
+        expiresAt: expiresAt ?? null,
+        ...(expToken ? { expToken } : {}),
         persisted,
         participantId,
         hostToken,
         hostPassword,
-        joinUrl: `${baseUrl}/meet/${room}`,
-        embedUrl: `${baseUrl}/meet/${room}?embed=1`,
-        createdAt: dbCreatedAt || new Date().toISOString(),
+        joinUrl,
+        embedUrl,
+        createdAt: dbCreatedAt || createdAt,
       },
       { status: 201 }
     );

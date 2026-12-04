@@ -220,6 +220,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
   const [hostPasswordInput, setHostPasswordInput] = useState('');
   const [hostPasswordError, setHostPasswordError] = useState('');
   const [verifyingHostPassword, setVerifyingHostPassword] = useState(false);
+  const [scheduledExpired, setScheduledExpired] = useState(false);
   const [admissionToken, setAdmissionToken] = useState<string | null>(null);
   const [participantId] = useState(() => crypto.randomUUID());
   const [transportMode, setTransportMode] = useState<'checking' | 'livekit' | 'p2p'>('checking');
@@ -447,7 +448,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
   };
 
   const channelRef = useRef<MeetChannel | null>(null);
-  const handleLeaveCallRef = useRef<() => void>(() => {});
+  const handleLeaveCallRef = useRef<() => void>(() => { });
 
   const sendHostEvent = useCallback(
     async (type: string, payload: Record<string, unknown>) => {
@@ -537,6 +538,34 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
 
     async function initStatus() {
       setIsCheckingStatus(true);
+
+      // Check time-windowed room expiration (via server store, Supabase, or ?exp= token)
+      try {
+        const expToken =
+          typeof window !== 'undefined'
+            ? new URLSearchParams(window.location.search).get('exp')
+            : null;
+        const roomRes = await fetch(
+          `/api/v1/rooms/${encodeURIComponent(meetingId)}${expToken ? `?exp=${encodeURIComponent(expToken)}` : ''
+          }`
+        );
+        if (roomRes.ok) {
+          const roomData = await roomRes.json();
+          const isTimeExpired =
+            Boolean(roomData?.expired) ||
+            roomData?.status === 'expired' ||
+            (typeof roomData?.expiresAt === 'string' &&
+              Number.isFinite(Date.parse(roomData.expiresAt)) &&
+              Date.now() > Date.parse(roomData.expiresAt));
+          if (isTimeExpired && isMounted) {
+            setScheduledExpired(true);
+            setIsCheckingStatus(false);
+            return;
+          }
+        }
+      } catch {
+        // Non-fatal: continue to standard room status check
+      }
 
       const activeMeeting = await activateMeeting(
         meetingId,
@@ -754,7 +783,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         action: 'keepalive',
         credential: isHost ? hostToken : admissionToken,
       }),
-    }).catch(() => {});
+    }).catch(() => { });
     showToast('Meeting Active', 'You are still in the call. Inactivity timer reset.', 'info');
   };
 
@@ -971,17 +1000,17 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: camEnabled
             ? {
-                facingMode: 'user',
-                width: isMobileDevice
-                  ? { ideal: 854, max: 1280, min: 480 }
-                  : { ideal: 1280, max: 1920, min: 640 },
-                height: isMobileDevice
-                  ? { ideal: 480, max: 720, min: 270 }
-                  : { ideal: 720, max: 1080, min: 360 },
-                frameRate: isMobileDevice
-                  ? { ideal: 24, max: 30, min: 15 }
-                  : { ideal: 30, max: 30, min: 15 },
-              }
+              facingMode: 'user',
+              width: isMobileDevice
+                ? { ideal: 854, max: 1280, min: 480 }
+                : { ideal: 1280, max: 1920, min: 640 },
+              height: isMobileDevice
+                ? { ideal: 480, max: 720, min: 270 }
+                : { ideal: 720, max: 1080, min: 360 },
+              frameRate: isMobileDevice
+                ? { ideal: 24, max: 30, min: 15 }
+                : { ideal: 30, max: 30, min: 15 },
+            }
             : false,
           audio: micEnabled
             ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
@@ -1001,14 +1030,14 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           localVideoRef.current.defaultMuted = true;
           localVideoRef.current.muted = true;
           localVideoRef.current.srcObject = stream;
-          localVideoRef.current.play().catch(() => {});
+          localVideoRef.current.play().catch(() => { });
         }
         // Attach to in-call video if present
         if (inCallVideoRef.current) {
           inCallVideoRef.current.defaultMuted = true;
           inCallVideoRef.current.muted = true;
           inCallVideoRef.current.srcObject = stream;
-          inCallVideoRef.current.play().catch(() => {});
+          inCallVideoRef.current.play().catch(() => { });
         }
         // Attach to any mounted self-video elements immediately
         document.querySelectorAll('video[data-self-video="true"]').forEach((vid) => {
@@ -1018,7 +1047,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           if (v.srcObject !== stream) {
             v.srcObject = stream;
           }
-          v.play().catch(() => {});
+          v.play().catch(() => { });
         });
 
         // Re-publish to LiveKit if connected
@@ -1059,7 +1088,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         if (el.srcObject !== stream) {
           el.srcObject = stream;
         }
-        el.play().catch(() => {});
+        el.play().catch(() => { });
       }
     },
     [localStream]
@@ -1067,10 +1096,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
 
   // Initialize camera & mic in Lobby
   useEffect(() => {
-    if (!inCall && !hasLeft && !statusCheck?.isExpired) {
+    if (!inCall && !hasLeft && !statusCheck?.isExpired && !scheduledExpired) {
       acquireMedia();
     }
-  }, [acquireMedia, inCall, hasLeft, statusCheck?.isExpired]);
+  }, [acquireMedia, inCall, hasLeft, statusCheck?.isExpired, scheduledExpired]);
 
   // Synchronize local video stream to self-view elements immediately on mount or view changes
   useEffect(() => {
@@ -1085,7 +1114,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             if (v.srcObject !== stream) {
               v.srcObject = stream;
             }
-            v.play().catch(() => {});
+            v.play().catch(() => { });
           });
         };
         attach();
@@ -1164,11 +1193,11 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         if (localStreamRef.current) {
           if (inCallVideoRef.current && inCallVideoRef.current.srcObject !== localStreamRef.current) {
             inCallVideoRef.current.srcObject = localStreamRef.current;
-            inCallVideoRef.current.play().catch(() => {});
+            inCallVideoRef.current.play().catch(() => { });
           }
           if (localVideoRef.current && localVideoRef.current.srcObject !== localStreamRef.current) {
             localVideoRef.current.srcObject = localStreamRef.current;
-            localVideoRef.current.play().catch(() => {});
+            localVideoRef.current.play().catch(() => { });
           }
         }
 
@@ -1185,11 +1214,11 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             if (freshStream) {
               if (inCallVideoRef.current) {
                 inCallVideoRef.current.srcObject = freshStream;
-                inCallVideoRef.current.play().catch(() => {});
+                inCallVideoRef.current.play().catch(() => { });
               }
               if (localVideoRef.current) {
                 localVideoRef.current.srcObject = freshStream;
-                localVideoRef.current.play().catch(() => {});
+                localVideoRef.current.play().catch(() => { });
               }
 
               // Update WebRTC peer tracks if in P2P mode
@@ -1202,7 +1231,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                       candidate !== screenAudioSendersRef.current[peerName]
                   );
                   if (sender) {
-                    sender.replaceTrack(track).catch(() => {});
+                    sender.replaceTrack(track).catch(() => { });
                   } else {
                     pc.addTrack(track, freshStream);
                   }
@@ -1302,7 +1331,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
   const handleUserGestureResume = () => {
     setAutoplayBlocked(false);
     document.querySelectorAll('video').forEach((v) => {
-      v.play().catch(() => {});
+      v.play().catch(() => { });
     });
     acquireMedia();
   };
@@ -1378,7 +1407,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
 
                 setTimeout(() => {
                   document.querySelectorAll('video').forEach((v) => {
-                    v.play().catch(() => {});
+                    v.play().catch(() => { });
                   });
                 }, 100);
               }
@@ -1388,7 +1417,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               const audioEl = track.attach();
               audioEl.id = `livekit-audio-${participant.identity}`;
               document.body.appendChild(audioEl);
-              audioEl.play().catch(() => {});
+              audioEl.play().catch(() => { });
 
               // Synchronize participant state to audioEnabled: true
               setParticipants((prev) =>
@@ -1438,7 +1467,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             );
             if (pub.kind === Track.Kind.Video) {
               setTimeout(() => {
-                document.querySelectorAll('video').forEach((v) => v.play().catch(() => {}));
+                document.querySelectorAll('video').forEach((v) => v.play().catch(() => { }));
               }, 50);
             }
           });
@@ -1456,7 +1485,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               if (msg && msg.type) {
                 handleChannelMessageRef.current?.(msg);
               }
-            } catch {}
+            } catch { }
           });
 
           room.on(RoomEvent.ParticipantConnected, (participant: RemoteParticipant) => {
@@ -1622,7 +1651,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
   useEffect(() => {
     if (inCall && localStream && inCallVideoRef.current) {
       inCallVideoRef.current.srcObject = localStream;
-      inCallVideoRef.current.play().catch(() => {});
+      inCallVideoRef.current.play().catch(() => { });
     }
   }, [inCall, localStream]);
 
@@ -1630,7 +1659,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
   useEffect(() => {
     if (screenShareVideoRef.current && screenStream) {
       screenShareVideoRef.current.srcObject = screenStream;
-      screenShareVideoRef.current.play().catch(() => {});
+      screenShareVideoRef.current.play().catch(() => { });
     }
   }, [screenStream, isScreenSharing]);
 
@@ -1649,7 +1678,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           console.warn('[Screen] Autoplay retry:', err);
           video.defaultMuted = true;
           video.muted = true;
-          video.play().catch(() => {});
+          video.play().catch(() => { });
         });
       }
     }
@@ -1724,7 +1753,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           );
           setTimeout(() => {
             document.querySelectorAll('video').forEach((v) => {
-              v.play().catch(() => {});
+              v.play().catch(() => { });
             });
           }, 100);
         }
@@ -2160,7 +2189,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           if (k.trim().toLowerCase() === leavingNormalized || (leavingName && k === leavingName)) {
             try {
               peerConnectionsRef.current[k]?.close();
-            } catch {}
+            } catch { }
             delete peerConnectionsRef.current[k];
           }
         });
@@ -2198,7 +2227,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             });
           }
           if (livekitRoomRef.current) {
-            livekitRoomRef.current.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+            livekitRoomRef.current.localParticipant.setMicrophoneEnabled(false).catch(() => { });
           }
           showToast('Microphone Muted', `You were muted by ${msg.payload?.byHost || 'the host'}`, 'info');
           playChime('knock');
@@ -2221,7 +2250,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             });
           }
           if (livekitRoomRef.current) {
-            livekitRoomRef.current.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+            livekitRoomRef.current.localParticipant.setMicrophoneEnabled(false).catch(() => { });
           }
           showToast('Microphone Muted', 'The host muted all participants', 'info');
           playChime('knock');
@@ -2241,7 +2270,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             });
           }
           if (livekitRoomRef.current) {
-            livekitRoomRef.current.localParticipant.setCameraEnabled(false).catch(() => {});
+            livekitRoomRef.current.localParticipant.setCameraEnabled(false).catch(() => { });
           }
           showToast('Camera Turned Off', `Your video was stopped by ${msg.payload?.byHost || 'the host'}`, 'info');
           playChime('knock');
@@ -2264,7 +2293,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             });
           }
           if (livekitRoomRef.current) {
-            livekitRoomRef.current.localParticipant.setCameraEnabled(false).catch(() => {});
+            livekitRoomRef.current.localParticipant.setCameraEnabled(false).catch(() => { });
           }
           showToast('Camera Turned Off', 'The host stopped all video cameras', 'info');
           playChime('knock');
@@ -2305,7 +2334,8 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           setMediaPermissionRequests((prev) =>
             prev.filter((r) => !(r.requesterId === requesterId && r.kind === kind))
           );
-        }      } else if (msg.type === 'MEDIA_PERMISSION_RESPONSE') {
+        }
+      } else if (msg.type === 'MEDIA_PERMISSION_RESPONSE') {
         const myName = userName || (isHost ? 'Host' : 'Guest');
         const { targetName, targetId, kind, approved, byHost } = msg.payload || {};
 
@@ -2406,17 +2436,17 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             prev.map((p) =>
               p.name.trim().toLowerCase() === normName || p.id === participantName
                 ? {
-                    ...p,
-                    ...(typeof audioEnabled === 'boolean' ? { audioEnabled } : {}),
-                    ...(typeof videoEnabled === 'boolean' ? { videoEnabled } : {}),
-                  }
+                  ...p,
+                  ...(typeof audioEnabled === 'boolean' ? { audioEnabled } : {}),
+                  ...(typeof videoEnabled === 'boolean' ? { videoEnabled } : {}),
+                }
                 : p
             )
           );
           if (videoEnabled) {
             setTimeout(() => {
               document.querySelectorAll('video').forEach((v) => {
-                v.play().catch(() => {});
+                v.play().catch(() => { });
               });
             }, 100);
           }
@@ -2505,7 +2535,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               type: 'offer',
               sdp: offer,
             });
-          } catch {}
+          } catch { }
         }
       } else if (msg.type === 'WEBRTC_SIGNAL') {
         if (transportMode === 'livekit') return;
@@ -2554,7 +2584,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             for (const cand of pending) {
               try {
                 await pc.addIceCandidate(new RTCIceCandidate(cand));
-              } catch {}
+              } catch { }
             }
             pendingCandidatesRef.current[from] = [];
 
@@ -2585,7 +2615,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               for (const cand of pending) {
                 try {
                   await pc.addIceCandidate(new RTCIceCandidate(cand));
-                } catch {}
+                } catch { }
               }
               pendingCandidatesRef.current[from] = [];
             }
@@ -2621,7 +2651,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         try {
           const parsed = JSON.parse(e.newValue);
           handleChannelMessage(parsed);
-        } catch {}
+        } catch { }
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -2811,7 +2841,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
       isStartingOrRunningRef.current = false;
       try {
         recognition?.abort();
-      } catch {}
+      } catch { }
       recognitionRef.current = null;
     };
   }, [inCall, micEnabled, userName, isHost]);
@@ -2932,12 +2962,12 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
     const notesHtml = meetingNotes.length === 0
       ? '<p style="color: #64748b; font-style: italic;">No meeting transcripts recorded yet.</p>'
       : meetingNotes
-          .map((n) => {
-            const speakerEsc = escapeXml(n.speaker || 'Participant');
-            const timeEsc = escapeXml(n.time || '');
-            const typeEsc = escapeXml(n.isAutoTranscript ? 'Spoken' : 'Manual Note');
-            const textEsc = escapeXml(n.text || '').replace(/\n/g, '<br/>');
-            return `
+        .map((n) => {
+          const speakerEsc = escapeXml(n.speaker || 'Participant');
+          const timeEsc = escapeXml(n.time || '');
+          const typeEsc = escapeXml(n.isAutoTranscript ? 'Spoken' : 'Manual Note');
+          const textEsc = escapeXml(n.text || '').replace(/\n/g, '<br/>');
+          return `
               <div style="margin-bottom: 12pt; padding: 8pt 12pt; background-color: #f8fafc; border-left: 3.5pt solid #2563eb; border-radius: 4pt;">
                 <div style="margin-bottom: 3pt;">
                   <strong style="color: #1e40af; font-size: 11pt;">${speakerEsc}</strong>
@@ -2946,8 +2976,8 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                 </div>
                 <div style="color: #334155; font-size: 10.5pt; line-height: 1.5; margin-top: 4pt;">${textEsc}</div>
               </div>`;
-          })
-          .join('');
+        })
+        .join('');
 
     const docContent = `<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
@@ -3050,7 +3080,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             JSON.stringify({ type, payload, meetingId })
           );
           livekitRoomRef.current.localParticipant.publishData(data, { reliable: true });
-        } catch {}
+        } catch { }
       }
     },
     [meetingId]
@@ -3132,11 +3162,11 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
 
     if (inCallVideoRef.current && localStreamRef.current) {
       inCallVideoRef.current.srcObject = localStreamRef.current;
-      inCallVideoRef.current.play().catch(() => {});
+      inCallVideoRef.current.play().catch(() => { });
     }
     if (localVideoRef.current && localStreamRef.current) {
       localVideoRef.current.srcObject = localStreamRef.current;
-      localVideoRef.current.play().catch(() => {});
+      localVideoRef.current.play().catch(() => { });
     }
     document.querySelectorAll('video[data-self-video="true"]').forEach((vid) => {
       const v = vid as HTMLVideoElement;
@@ -3146,7 +3176,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
       if (stream && v.srcObject !== stream) {
         v.srcObject = stream;
       }
-      v.play().catch(() => {});
+      v.play().catch(() => { });
     });
 
     if (livekitRoomRef.current) {
@@ -3164,7 +3194,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               if (localStreamRef.current) {
                 const vidTrack = localStreamRef.current.getVideoTracks().find((t) => t.readyState === 'live');
                 if (vidTrack) {
-                  await room.localParticipant.publishTrack(vidTrack, { source: Track.Source.Camera }).catch(() => {});
+                  await room.localParticipant.publishTrack(vidTrack, { source: Track.Source.Camera }).catch(() => { });
                 }
               }
             }
@@ -3197,7 +3227,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
     }
 
     if (livekitRoomRef.current) {
-      livekitRoomRef.current.localParticipant.setCameraEnabled(false).catch(() => {});
+      livekitRoomRef.current.localParticipant.setCameraEnabled(false).catch(() => { });
     }
 
     setParticipants((prev) =>
@@ -3250,7 +3280,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               } else {
                 pc.addTrack(freshAudio, localStreamRef.current!);
               }
-            } catch (e) {}
+            } catch (e) { }
           });
         }
       } catch (err) {
@@ -3275,7 +3305,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               if (localStreamRef.current) {
                 const audTrack = localStreamRef.current.getAudioTracks().find((t) => t.readyState === 'live');
                 if (audTrack) {
-                  await room.localParticipant.publishTrack(audTrack, { source: Track.Source.Microphone }).catch(() => {});
+                  await room.localParticipant.publishTrack(audTrack, { source: Track.Source.Microphone }).catch(() => { });
                 }
               }
             }
@@ -3308,7 +3338,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
     }
 
     if (livekitRoomRef.current) {
-      livekitRoomRef.current.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+      livekitRoomRef.current.localParticipant.setMicrophoneEnabled(false).catch(() => { });
     }
 
     setParticipants((prev) =>
@@ -3495,7 +3525,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
 
     if (inCallVideoRef.current) {
       inCallVideoRef.current.srcObject = processedStream;
-      inCallVideoRef.current.play().catch(() => {});
+      inCallVideoRef.current.play().catch(() => { });
     }
 
     if (localStreamRef.current) {
@@ -3553,7 +3583,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
 
     if (inCallVideoRef.current) {
       inCallVideoRef.current.srcObject = rawStream;
-      inCallVideoRef.current.play().catch(() => {});
+      inCallVideoRef.current.play().catch(() => { });
     }
 
     if (localStreamRef.current) {
@@ -3571,7 +3601,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         const existingVideo = participant.getTrackPublication(Track.Source.Camera)?.track;
         if (existingVideo) await participant.unpublishTrack(existingVideo);
         await participant.publishTrack(rawVideoTrack, { source: Track.Source.Camera });
-      } catch (err) {}
+      } catch (err) { }
     }
 
     Object.entries(peerConnectionsRef.current).forEach(async ([peerName, pc]) => {
@@ -3584,7 +3614,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         if (videoSender) {
           await videoSender.replaceTrack(rawVideoTrack);
         }
-      } catch (err) {}
+      } catch (err) { }
     });
 
     showToast('Effects Cleared', 'Returned to standard camera view.', 'info');
@@ -3643,7 +3673,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                 }
               }
             }
-          } catch {}
+          } catch { }
 
           pipWindow.document.body.style.cssText =
             'margin:0;padding:0;background:#0b0f19;color:white;font-family:system-ui,-apple-system,sans-serif;overflow:hidden;display:flex;flex-direction:column;height:100vh;user-select:none;';
@@ -3692,7 +3722,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
 
           if (targetStream) {
             pipVideo.srcObject = targetStream;
-            pipVideo.play().catch(() => {});
+            pipVideo.play().catch(() => { });
           }
           videoBox.appendChild(pipVideo);
 
@@ -3768,7 +3798,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           if (!pipWindowRef.current || pipWindowRef.current.closed) {
             try {
               togglePictureInPicture();
-            } catch {}
+            } catch { }
           }
         }
       }
@@ -3802,13 +3832,13 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
       if (pipWindowRef.current && !pipWindowRef.current.closed) {
         try {
           pipWindowRef.current.close();
-        } catch {}
+        } catch { }
         pipWindowRef.current = null;
       }
       if (typeof document !== 'undefined' && document.pictureInPictureElement) {
         try {
-          document.exitPictureInPicture().catch(() => {});
-        } catch {}
+          document.exitPictureInPicture().catch(() => { });
+        } catch { }
       }
       setIsPiPActive(false);
 
@@ -3833,12 +3863,12 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             type: 'offer',
             sdp: offer,
           });
-        } catch (e) {}
+        } catch (e) { }
       });
 
       channelRef.current?.send('SCREEN_SHARE_STOPPED', { sharerName: myName });
       if (livekitRoomRef.current) {
-        livekitRoomRef.current.localParticipant.setScreenShareEnabled(false).catch(() => {});
+        livekitRoomRef.current.localParticipant.setScreenShareEnabled(false).catch(() => { });
       }
     } else {
       // Enforce one screen share at a time
@@ -3909,7 +3939,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         // Auto-open floating mini window so presenter can see meeting when switching to other tabs
         setTimeout(() => {
           if (!pipWindowRef.current || pipWindowRef.current.closed) {
-            togglePictureInPicture().catch(() => {});
+            togglePictureInPicture().catch(() => { });
           }
         }, 300);
 
@@ -3917,7 +3947,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         if (screenTrack) {
           try {
             (screenTrack as any).contentHint = 'detail';
-          } catch (e) {}
+          } catch (e) { }
         }
         const screenStreamId = stream.id;
         const screenTrackId = screenTrack?.id;
@@ -3988,13 +4018,13 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             if (pipWindowRef.current && !pipWindowRef.current.closed) {
               try {
                 pipWindowRef.current.close();
-              } catch {}
-                pipWindowRef.current = null;
+              } catch { }
+              pipWindowRef.current = null;
             }
             if (typeof document !== 'undefined' && document.pictureInPictureElement) {
               try {
-                document.exitPictureInPicture().catch(() => {});
-              } catch {}
+                document.exitPictureInPicture().catch(() => { });
+              } catch { }
             }
             setIsPiPActive(false);
 
@@ -4018,12 +4048,12 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                   type: 'offer',
                   sdp: offer,
                 });
-              } catch (e) {}
+              } catch (e) { }
             });
 
             channelRef.current?.send('SCREEN_SHARE_STOPPED', { sharerName: myName });
             if (livekitRoomRef.current) {
-              livekitRoomRef.current.localParticipant.setScreenShareEnabled(false).catch(() => {});
+              livekitRoomRef.current.localParticipant.setScreenShareEnabled(false).catch(() => { });
             }
           };
         }
@@ -4236,6 +4266,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
     setHostPasswordError('');
     try {
       const name = userName.trim() || 'Host';
+      const expToken =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('exp')
+          : null;
       const res = await fetch(`/api/v1/rooms/${encodeURIComponent(meetingId)}/verify-host`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -4243,6 +4277,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           room: meetingId,
           hostPassword: pwd,
           name,
+          ...(expToken ? { exp: expToken } : {}),
         }),
       });
       const data = await res.json();
@@ -4276,7 +4311,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         prev.filter((p) => p.name.trim().toLowerCase() !== name.toLowerCase() && p.id !== participantId)
       );
       channelRef.current?.send('USER_JOINED', participant);
-      upsertParticipant(meetingId, name, 'host', 'admitted').catch(() => {});
+      upsertParticipant(meetingId, name, 'host', 'admitted').catch(() => { });
     } catch {
       setHostPasswordError('Unable to verify host password. Please try again.');
     } finally {
@@ -4307,7 +4342,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
       setParticipants((prev) => prev.filter((p) => p.name.trim().toLowerCase() !== name.toLowerCase() && p.id !== participantId));
       void sendHostEvent('HOST_ARRIVED', { hostName: name });
       channelRef.current?.send('USER_JOINED', participant);
-      upsertParticipant(meetingId, name, 'host', 'admitted').catch(() => {});
+      upsertParticipant(meetingId, name, 'host', 'admitted').catch(() => { });
     } else {
       // Guest: Check if previously admitted (e.g. recovering from network drop, tab refresh, or accidental exit)
       const cachedAdmission = admissionToken || getAdmissionCapability(meetingId);
@@ -4327,7 +4362,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           joinedAt: Date.now(),
         };
         channelRef.current?.send('USER_JOINED', participant);
-        upsertParticipant(meetingId, name, 'guest', 'admitted').catch(() => {});
+        upsertParticipant(meetingId, name, 'guest', 'admitted').catch(() => { });
         showToast('Reconnected', 'Welcome back to the webinar!', 'info');
         return;
       }
@@ -4396,7 +4431,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         newParticipant,
       ],
     });
-    upsertParticipant(meetingId, req.name, 'guest', 'admitted').catch(() => {});
+    upsertParticipant(meetingId, req.name, 'guest', 'admitted').catch(() => { });
   };
 
   // Host Denies Guest
@@ -4621,13 +4656,13 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
     if (pipWindowRef.current && !pipWindowRef.current.closed) {
       try {
         pipWindowRef.current.close();
-      } catch {}
+      } catch { }
       pipWindowRef.current = null;
     }
     if (typeof document !== 'undefined' && document.pictureInPictureElement) {
       try {
-        document.exitPictureInPicture().catch(() => {});
-      } catch {}
+        document.exitPictureInPicture().catch(() => { });
+      } catch { }
     }
     setIsPiPActive(false);
     const myName = userName || (isHost ? 'Host' : 'Guest');
@@ -4642,7 +4677,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
       try {
         const dbHosts = await getActiveHostsInMeeting(meetingId);
         dbHasOtherHost = dbHosts.some((h) => h.trim().toLowerCase() !== myName.trim().toLowerCase());
-      } catch {}
+      } catch { }
     }
 
     // Condition: If all hosts exit the webinar, end the webinar automatically and send all attendees to homepage
@@ -4688,7 +4723,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
       // Normal participant leaving, OR a host leaving while another host is still active in the webinar:
       broadcastSignal('USER_LEFT', { name: myName, id: participantId, isHost });
       if (remainingCount === 0) {
-        endMeeting(meetingId).catch(() => {});
+        endMeeting(meetingId).catch(() => { });
       }
     }
 
@@ -4720,14 +4755,14 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
         mediaRecorderRef.current.stop();
-      } catch {}
+      } catch { }
     }
 
     // Close all WebRTC peer connections
     Object.values(peerConnectionsRef.current).forEach((pc) => {
       try {
         pc.close();
-      } catch {}
+      } catch { }
     });
     peerConnectionsRef.current = {};
 
@@ -4754,20 +4789,20 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
           byHost: myName,
           message: 'Webinar has been ended by the hosts. Thank you for joining!',
         });
-        endMeeting(meetingId).catch(() => {});
+        endMeeting(meetingId).catch(() => { });
       } else {
         channelRef.current?.send('USER_LEFT', { name: myName, id: participantId, isHost });
         if (otherParticipants.length === 0) {
-          endMeeting(meetingId).catch(() => {});
+          endMeeting(meetingId).catch(() => { });
         }
       }
 
       if (livekitRoomRef.current) {
         try {
           livekitRoomRef.current.disconnect();
-        } catch {}
+        } catch { }
       }
-      markParticipantLeft(meetingId, myName).catch(() => {});
+      markParticipantLeft(meetingId, myName).catch(() => { });
     };
 
     window.addEventListener('beforeunload', handleWindowUnload);
@@ -4867,6 +4902,42 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
         <div className="text-center text-xs text-slate-500 z-10">
           JUMMP Meet • Instant Video Calling
         </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VIEW 0: SCHEDULED WEBINAR EXPIRED SCREEN
+  // =========================================================================
+  if (scheduledExpired) {
+    return (
+      <div className="min-h-[100dvh] h-[100dvh] bg-slate-950 text-white flex flex-col justify-between selection:bg-blue-500/30">
+        <header className="px-5 py-3.5 flex items-center justify-between border-b border-slate-900 bg-slate-950/80 backdrop-blur-md">
+          <Link href="/" className="relative h-7 w-24">
+            <Image src="/assets/jummp-logo.png" alt="JUMMP" fill priority className="object-contain object-left" />
+          </Link>
+          <div className="text-xs font-mono text-slate-400 bg-slate-900 px-3 py-1 rounded-xl border border-slate-800">
+            {meetingId}
+          </div>
+        </header>
+
+        <main className="max-w-md w-full mx-auto px-5 py-8 flex-1 flex flex-col items-center justify-center text-center space-y-4 animate-in fade-in zoom-in-95 duration-250">
+          <div className="w-16 h-16 rounded-3xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400 shadow-xl">
+            <Clock className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+              This room is no longer available
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed max-w-sm mx-auto">
+              This scheduled webinar session has ended.
+            </p>
+          </div>
+        </main>
+
+        <footer className="p-3.5 text-center text-xs text-slate-500 border-t border-slate-900">
+          JUMMP Meet • Secure Protocol
+        </footer>
       </div>
     );
   }
@@ -5047,245 +5118,242 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             {/* Left: Camera Preview Card */}
             <div className="w-full md:w-[62%] flex flex-col justify-between gap-3">
               <div className="relative aspect-[4/3] md:aspect-auto md:flex-1 md:min-h-[390px] rounded-3xl bg-slate-900 border border-slate-800/80 overflow-hidden shadow-2xl flex items-center justify-center group">
-              {camEnabled ? (
-                <video
-                  data-self-video="true"
-                  ref={(el) => {
-                    localVideoRef.current = el;
-                    if (el) {
-                      el.defaultMuted = true;
-                      el.muted = true;
-                      const stream = localStreamRef.current || localStream;
-                      if (stream && el.srcObject !== stream) {
-                        el.srcObject = stream;
+                {camEnabled ? (
+                  <video
+                    data-self-video="true"
+                    ref={(el) => {
+                      localVideoRef.current = el;
+                      if (el) {
+                        el.defaultMuted = true;
+                        el.muted = true;
+                        const stream = localStreamRef.current || localStream;
+                        if (stream && el.srcObject !== stream) {
+                          el.srcObject = stream;
+                        }
+                        el.play().catch(() => { });
                       }
-                      el.play().catch(() => {});
-                    }
-                  }}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="w-full h-full object-cover transform -scale-x-100"
-                />
-              ) : (
-                <div className="flex flex-col items-center justify-center text-slate-400 space-y-3">
-                  <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold text-slate-300 shadow-inner">
-                    {userName ? userName.slice(0, 2).toUpperCase() : 'ME'}
+                    }}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover transform -scale-x-100"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center justify-center text-slate-400 space-y-3">
+                    <div className="w-20 h-20 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold text-slate-300 shadow-inner">
+                      {userName ? userName.slice(0, 2).toUpperCase() : 'ME'}
+                    </div>
+                    <span className="text-xs font-semibold text-slate-400">Camera is off</span>
                   </div>
-                  <span className="text-xs font-semibold text-slate-400">Camera is off</span>
-                </div>
-              )}
+                )}
 
-              {/* Real-time Voice Audio Visualizer Wave */}
-              {micEnabled && audioVolume > 5 && (
-                <div className="absolute top-4 left-4 flex items-center gap-1.5 bg-slate-950/80 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/10 text-emerald-400 text-xs font-medium animate-in fade-in">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-[10px] uppercase tracking-wider font-bold">Speaking</span>
-                  <div className="flex items-end gap-0.5 h-3 ml-1">
-                    <span className="w-1 bg-emerald-400 rounded-full animate-voice-bar-1" />
-                    <span className="w-1 bg-emerald-400 rounded-full animate-voice-bar-2" />
-                    <span className="w-1 bg-emerald-400 rounded-full animate-voice-bar-3" />
+                {/* Real-time Voice Audio Visualizer Wave */}
+                {micEnabled && audioVolume > 5 && (
+                  <div className="absolute top-4 left-4 flex items-center gap-1.5 bg-slate-950/80 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/10 text-emerald-400 text-xs font-medium animate-in fade-in">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="text-[10px] uppercase tracking-wider font-bold">Speaking</span>
+                    <div className="flex items-end gap-0.5 h-3 ml-1">
+                      <span className="w-1 bg-emerald-400 rounded-full animate-voice-bar-1" />
+                      <span className="w-1 bg-emerald-400 rounded-full animate-voice-bar-2" />
+                      <span className="w-1 bg-emerald-400 rounded-full animate-voice-bar-3" />
+                    </div>
                   </div>
+                )}
+
+                {/* Floating Bottom Media Toggles */}
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2.5 bg-slate-950/80 backdrop-blur-xl px-3.5 py-2 rounded-2xl border border-white/10 shadow-2xl">
+                  <button
+                    type="button"
+                    onClick={toggleMic}
+                    className={`p-3 rounded-xl transition-all active:scale-95 ${micEnabled
+                        ? 'bg-slate-800 hover:bg-slate-700 text-white'
+                        : 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-600/30'
+                      }`}
+                    title={micEnabled ? 'Turn off mic' : 'Turn on mic'}
+                  >
+                    {micEnabled ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleCam}
+                    className={`p-3 rounded-xl transition-all active:scale-95 ${camEnabled
+                        ? 'bg-slate-800 hover:bg-slate-700 text-white'
+                        : 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-600/30'
+                      }`}
+                    title={camEnabled ? 'Turn off camera' : 'Turn on camera'}
+                  >
+                    {camEnabled ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
+                  </button>
                 </div>
-              )}
+              </div>
 
-              {/* Floating Bottom Media Toggles */}
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2.5 bg-slate-950/80 backdrop-blur-xl px-3.5 py-2 rounded-2xl border border-white/10 shadow-2xl">
-                <button
-                  type="button"
-                  onClick={toggleMic}
-                  className={`p-3 rounded-xl transition-all active:scale-95 ${
-                    micEnabled
-                      ? 'bg-slate-800 hover:bg-slate-700 text-white'
-                      : 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-600/30'
-                  }`}
-                  title={micEnabled ? 'Turn off mic' : 'Turn on mic'}
-                >
-                  {micEnabled ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleCam}
-                  className={`p-3 rounded-xl transition-all active:scale-95 ${
-                    camEnabled
-                      ? 'bg-slate-800 hover:bg-slate-700 text-white'
-                      : 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-600/30'
-                  }`}
-                  title={camEnabled ? 'Turn off camera' : 'Turn on camera'}
-                >
-                  {camEnabled ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
-                </button>
+              {/* Audio Indicator */}
+              <div className="flex items-center justify-between text-[11px] text-slate-400 px-2">
+                <span className="flex items-center gap-1.5">
+                  <Volume2 className={`w-3.5 h-3.5 ${micEnabled ? 'text-emerald-400' : 'text-slate-600'}`} />
+                  {micEnabled ? 'Microphone active' : 'Microphone muted'}
+                </span>
+                <span className="text-slate-500 font-mono">HD Studio Audio</span>
               </div>
             </div>
-
-            {/* Audio Indicator */}
-            <div className="flex items-center justify-between text-[11px] text-slate-400 px-2">
-              <span className="flex items-center gap-1.5">
-                <Volume2 className={`w-3.5 h-3.5 ${micEnabled ? 'text-emerald-400' : 'text-slate-600'}`} />
-                {micEnabled ? 'Microphone active' : 'Microphone muted'}
-              </span>
-              <span className="text-slate-500 font-mono">HD Studio Audio</span>
-            </div>
-          </div>
 
             {/* Right: Join Form */}
             <div className="w-full md:w-[38%] flex flex-col justify-center space-y-4 sm:space-y-5 text-center md:text-left">
-            <div>
-              {/* Presence Pill */}
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-400 mb-2.5">
-                <Users className="w-3.5 h-3.5 text-blue-400" />
-                <span>
-                  {participants.length > 0
-                    ? `${participants.length} in this call`
-                    : hostInMeeting
-                    ? 'Host is in the meeting'
-                    : 'No one else is here yet'}
-                </span>
+              <div>
+                {/* Presence Pill */}
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-400 mb-2.5">
+                  <Users className="w-3.5 h-3.5 text-blue-400" />
+                  <span>
+                    {participants.length > 0
+                      ? `${participants.length} in this call`
+                      : hostInMeeting
+                        ? 'Host is in the meeting'
+                        : 'No one else is here yet'}
+                  </span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                  {isHost ? 'Ready to lead the call?' : 'Ready to join?'}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                  {isHost
+                    ? 'You are entering as host. You have full controls.'
+                    : 'Start or join this call directly with instant HD audio and video.'}
+                </p>
               </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                {isHost ? 'Ready to lead the call?' : 'Ready to join?'}
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                {isHost
-                  ? 'You are entering as host. You have full controls.'
-                  : 'Start or join this call directly with instant HD audio and video.'}
-              </p>
-            </div>
 
-            {denied ? (
-              <div className="p-5 rounded-2xl bg-red-950/60 border border-red-800 text-red-300 text-xs sm:text-sm text-center space-y-3 animate-in fade-in">
-                <p className="font-bold">Entry was declined by the host.</p>
-                <p className="text-xs text-red-400">You cannot enter this meeting at this time.</p>
-                <Link
-                  href="/"
-                  className="inline-block px-4 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-semibold text-xs hover:bg-slate-800 transition-colors"
-                >
-                  Return to Home
-                </Link>
-              </div>
-            ) : waitingToJoin ? (
-              <div className="p-6 rounded-2xl bg-slate-900/90 border border-blue-500/40 text-center space-y-4 animate-in fade-in duration-300">
-                <div className="relative mx-auto w-12 h-12 flex items-center justify-center">
-                  <div className="w-12 h-12 rounded-full border-2 border-blue-500/30 border-t-blue-500 animate-spin" />
-                  <Users className="w-5 h-5 text-blue-400 absolute" />
-                </div>
-                <div className="space-y-1">
-                  <h4 className="text-base font-bold text-white">Waiting for host to let you in...</h4>
-                  <p className="text-xs text-slate-400 leading-relaxed max-w-xs mx-auto">
-                    Only admitted guests can join this call. The host will review your request shortly.
-                  </p>
-                </div>
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setWaitingToJoin(false);
-                      channelRef.current?.send('CANCEL_REQUEST_JOIN', { name: userName });
-                    }}
-                    className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-98 text-slate-300 font-semibold text-xs border border-slate-700 transition-colors"
+              {denied ? (
+                <div className="p-5 rounded-2xl bg-red-950/60 border border-red-800 text-red-300 text-xs sm:text-sm text-center space-y-3 animate-in fade-in">
+                  <p className="font-bold">Entry was declined by the host.</p>
+                  <p className="text-xs text-red-400">You cannot enter this meeting at this time.</p>
+                  <Link
+                    href="/"
+                    className="inline-block px-4 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-semibold text-xs hover:bg-slate-800 transition-colors"
                   >
-                    Cancel request
-                  </button>
+                    Return to Home
+                  </Link>
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5 text-left">
-                    Your Display Name
-                  </label>
-                  <input
-                    type="text"
-                    value={userName}
-                    onChange={(e) => setUserName(e.target.value)}
-                    placeholder={isHost ? 'Host' : 'Your name'}
-                    className="w-full px-4 py-3 rounded-2xl bg-slate-900/90 border border-slate-800 text-white text-sm focus:border-[#0b5cff] focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
-                  />
-                </div>
-
-                <div className="space-y-2.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleJoinClick}
-                    className="w-full py-3.5 px-4 rounded-2xl bg-[#0b5cff] hover:bg-[#0a75e7] active:scale-95 text-white font-bold text-sm shadow-xl shadow-blue-500/25 transition-all flex items-center justify-center gap-2"
-                  >
-                    <span>{isHost ? 'Join now' : 'Ask to join'}</span>
-                  </button>
-
-                  <div className="grid grid-cols-2 gap-2">
+              ) : waitingToJoin ? (
+                <div className="p-6 rounded-2xl bg-slate-900/90 border border-blue-500/40 text-center space-y-4 animate-in fade-in duration-300">
+                  <div className="relative mx-auto w-12 h-12 flex items-center justify-center">
+                    <div className="w-12 h-12 rounded-full border-2 border-blue-500/30 border-t-blue-500 animate-spin" />
+                    <Users className="w-5 h-5 text-blue-400 absolute" />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-base font-bold text-white">Waiting for host to let you in...</h4>
+                    <p className="text-xs text-slate-400 leading-relaxed max-w-xs mx-auto">
+                      Only admitted guests can join this call. The host will review your request shortly.
+                    </p>
+                  </div>
+                  <div className="pt-2">
                     <button
                       type="button"
-                      onClick={copyMeetingLink}
-                      className="w-full py-3 px-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
+                      onClick={() => {
+                        setWaitingToJoin(false);
+                        channelRef.current?.send('CANCEL_REQUEST_JOIN', { name: userName });
+                      }}
+                      className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-98 text-slate-300 font-semibold text-xs border border-slate-700 transition-colors"
                     >
-                      {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                      <span>{copied ? 'Copied!' : 'Copy link'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowQrModal(true)}
-                      className="w-full py-3 px-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
-                    >
-                      <QrCode className="w-4 h-4 text-blue-400" />
-                      <span>Show QR</span>
+                      Cancel request
                     </button>
                   </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5 text-left">
+                      Your Display Name
+                    </label>
+                    <input
+                      type="text"
+                      value={userName}
+                      onChange={(e) => setUserName(e.target.value)}
+                      placeholder={isHost ? 'Host' : 'Your name'}
+                      className="w-full px-4 py-3 rounded-2xl bg-slate-900/90 border border-slate-800 text-white text-sm focus:border-[#0b5cff] focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
+                    />
+                  </div>
 
-                  {!isHost && (
-                    <div className="pt-2 border-t border-slate-800/80">
+                  <div className="space-y-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleJoinClick}
+                      className="w-full py-3.5 px-4 rounded-2xl bg-[#0b5cff] hover:bg-[#0a75e7] active:scale-95 text-white font-bold text-sm shadow-xl shadow-blue-500/25 transition-all flex items-center justify-center gap-2"
+                    >
+                      <span>{isHost ? 'Join now' : 'Ask to join'}</span>
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          setShowHostPasswordBox((prev) => !prev);
-                          setHostPasswordError('');
-                        }}
-                        className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-900/80 transition-colors"
+                        onClick={copyMeetingLink}
+                        className="w-full py-3 px-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
                       >
-                        <span className="inline-flex items-center gap-1.5">
-                          <KeyRound className="w-3.5 h-3.5 text-blue-400" />
-                          <span>Are you the Host? Enter Host Password</span>
-                        </span>
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 transition-transform ${
-                            showHostPasswordBox ? 'rotate-180' : ''
-                          }`}
-                        />
+                        {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                        <span>{copied ? 'Copied!' : 'Copy link'}</span>
                       </button>
-
-                      {showHostPasswordBox && (
-                        <form onSubmit={handleHostPasswordJoin} className="mt-2 space-y-2 animate-in fade-in duration-150">
-                          <input
-                            type="password"
-                            value={hostPasswordInput}
-                            onChange={(e) => {
-                              setHostPasswordInput(e.target.value);
-                              if (hostPasswordError) setHostPasswordError('');
-                            }}
-                            placeholder="e.g. WIPA-7K9M2P"
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-white text-xs font-mono focus:border-[#0b5cff] focus:ring-2 focus:ring-blue-500/20 outline-none"
-                          />
-                          {hostPasswordError && (
-                            <p className="text-[11px] text-rose-400 font-medium px-1">
-                              {hostPasswordError}
-                            </p>
-                          )}
-                          <button
-                            type="submit"
-                            disabled={verifyingHostPassword}
-                            className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition-all flex items-center justify-center gap-1.5"
-                          >
-                            <ShieldCheck className="w-4 h-4" />
-                            <span>{verifyingHostPassword ? 'Verifying...' : 'Join as Host'}</span>
-                          </button>
-                        </form>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowQrModal(true)}
+                        className="w-full py-3 px-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
+                      >
+                        <QrCode className="w-4 h-4 text-blue-400" />
+                        <span>Show QR</span>
+                      </button>
                     </div>
-                  )}
+
+                    {!isHost && (
+                      <div className="pt-2 border-t border-slate-800/80">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowHostPasswordBox((prev) => !prev);
+                            setHostPasswordError('');
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-900/80 transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <KeyRound className="w-3.5 h-3.5 text-blue-400" />
+                            <span>Are you the Host? Enter Host Password</span>
+                          </span>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 transition-transform ${showHostPasswordBox ? 'rotate-180' : ''
+                              }`}
+                          />
+                        </button>
+
+                        {showHostPasswordBox && (
+                          <form onSubmit={handleHostPasswordJoin} className="mt-2 space-y-2 animate-in fade-in duration-150">
+                            <input
+                              type="password"
+                              value={hostPasswordInput}
+                              onChange={(e) => {
+                                setHostPasswordInput(e.target.value);
+                                if (hostPasswordError) setHostPasswordError('');
+                              }}
+                              placeholder="e.g. WIPA-7K9M2P"
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-white text-xs font-mono focus:border-[#0b5cff] focus:ring-2 focus:ring-blue-500/20 outline-none"
+                            />
+                            {hostPasswordError && (
+                              <p className="text-[11px] text-rose-400 font-medium px-1">
+                                {hostPasswordError}
+                              </p>
+                            )}
+                            <button
+                              type="submit"
+                              disabled={verifyingHostPassword}
+                              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition-all flex items-center justify-center gap-1.5"
+                            >
+                              <ShieldCheck className="w-4 h-4" />
+                              <span>{verifyingHostPassword ? 'Verifying...' : 'Join as Host'}</span>
+                            </button>
+                          </form>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
           </div>
         </main>
 
@@ -5386,11 +5454,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             <button
               type="button"
               onClick={toggleWebinarMode}
-              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all active:scale-95 shadow-sm ${
-                webinarMode
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all active:scale-95 shadow-sm ${webinarMode
                   ? 'bg-purple-600 hover:bg-purple-500 border-purple-400 text-white shadow-purple-600/30 ring-2 ring-purple-400/40'
                   : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700/80 text-slate-300 hover:text-white'
-              }`}
+                }`}
               title={
                 webinarMode
                   ? 'Webinar Mode is ON: Attendees must request permission to turn on mic or camera. Click to turn OFF.'
@@ -5400,9 +5467,8 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               <ShieldCheck className={`w-3.5 h-3.5 ${webinarMode ? 'text-white' : 'text-purple-400'}`} />
               <span className="hidden sm:inline">Webinar</span>
               <span
-                className={`text-[9px] px-1.5 py-0.5 rounded font-extrabold uppercase ${
-                  webinarMode ? 'bg-purple-900 text-purple-100' : 'bg-slate-700 text-slate-400'
-                }`}
+                className={`text-[9px] px-1.5 py-0.5 rounded font-extrabold uppercase ${webinarMode ? 'bg-purple-900 text-purple-100' : 'bg-slate-700 text-slate-400'
+                  }`}
               >
                 {webinarMode ? 'ON' : 'OFF'}
               </span>
@@ -5442,11 +5508,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               triggerHaptic('light');
               setActivePanel(activePanel === 'people' ? null : 'people');
             }}
-            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all relative ${
-              activePanel === 'people'
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all relative ${activePanel === 'people'
                 ? 'bg-blue-600 border-blue-500 text-white shadow-lg shadow-blue-500/30 ring-2 ring-blue-400/40'
                 : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700/80 text-slate-200 hover:text-white shadow-sm'
-            }`}
+              }`}
             title={`People (${1 + otherParticipants.length})`}
           >
             <Users className={`w-3.5 h-3.5 ${activePanel === 'people' ? 'text-white' : 'text-blue-400'}`} />
@@ -5465,11 +5530,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               setActivePanel(activePanel === 'chat' ? null : 'chat');
               setUnreadChat(false);
             }}
-            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
-              activePanel === 'chat'
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${activePanel === 'chat'
                 ? 'bg-blue-600 border-blue-500 text-white shadow-lg shadow-blue-500/30 ring-2 ring-blue-400/40'
                 : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700/80 text-slate-200 hover:text-white shadow-sm'
-            }`}
+              }`}
             title="Open chat"
           >
             <MessageSquare className={`w-3.5 h-3.5 ${activePanel === 'chat' ? 'text-white' : 'text-blue-400'}`} />
@@ -5626,7 +5690,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                         screenShareVideoRef.current = el;
                         if (el && screenStream && el.srcObject !== screenStream) {
                           el.srcObject = screenStream;
-                          el.play().catch(() => {});
+                          el.play().catch(() => { });
                         }
                       }}
                       autoPlay
@@ -5686,17 +5750,17 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                             if (el.srcObject !== remoteScreenStream) {
                               el.srcObject = remoteScreenStream;
                             }
-                            el.play().catch(() => {});
+                            el.play().catch(() => { });
                           }
                         }}
                         autoPlay
                         playsInline
                         muted
                         onLoadedMetadata={(e) => {
-                          (e.target as HTMLVideoElement).play().catch(() => {});
+                          (e.target as HTMLVideoElement).play().catch(() => { });
                         }}
                         onCanPlay={(e) => {
-                          (e.target as HTMLVideoElement).play().catch(() => {});
+                          (e.target as HTMLVideoElement).play().catch(() => { });
                         }}
                         className="w-full h-full object-contain bg-black"
                       />
@@ -5789,7 +5853,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                                 if (el.srcObject !== remoteStream) {
                                   el.srcObject = remoteStream;
                                 }
-                                el.play().catch(() => {});
+                                el.play().catch(() => { });
                               }
                             }}
                           />
@@ -5827,11 +5891,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                         <button
                           type="button"
                           onClick={() => handleMuteParticipantAudio(participant.name)}
-                          className={`p-1 rounded-md transition-all active:scale-95 ${
-                            isAudioMuted
+                          className={`p-1 rounded-md transition-all active:scale-95 ${isAudioMuted
                               ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
                               : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                          }`}
+                            }`}
                           title={isAudioMuted ? 'Unmute sound for you' : isHost ? `Mute ${participant.name}` : `Mute ${participant.name} for you`}
                         >
                           {isAudioMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
@@ -5839,11 +5902,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                         <button
                           type="button"
                           onClick={() => handleStopParticipantVideo(participant.name)}
-                          className={`p-1 rounded-md transition-all active:scale-95 ${
-                            isVideoStopped
+                          className={`p-1 rounded-md transition-all active:scale-95 ${isVideoStopped
                               ? 'bg-amber-500/20 text-amber-400 hover:bg-amber-500/30'
                               : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                          }`}
+                            }`}
                           title={isVideoStopped ? 'Show video' : isHost ? `Stop ${participant.name}'s video` : `Hide ${participant.name}'s video for you`}
                         >
                           {isVideoStopped ? <VideoOff className="w-3 h-3" /> : <Video className="w-3 h-3" />}
@@ -5887,11 +5949,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               {otherParticipants.length === 0 ? (
                 <div className="w-full h-full flex items-center justify-center p-2 sm:p-4">
                   <div
-                    className={`relative w-full max-w-4xl aspect-video max-h-[75vh] rounded-2xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-2xl flex items-center justify-center transition-all duration-300 ${
-                      micEnabled && audioVolume > 15
+                    className={`relative w-full max-w-4xl aspect-video max-h-[75vh] rounded-2xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-2xl flex items-center justify-center transition-all duration-300 ${micEnabled && audioVolume > 15
                         ? 'border-blue-500 ring-2 ring-[#0b5cff] shadow-blue-500/25'
                         : 'border-slate-800/80'
-                    }`}
+                      }`}
                   >
                     {camEnabled ? (
                       <video
@@ -5960,11 +6021,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                 <div className="w-full h-full min-h-0 grid grid-cols-1 grid-rows-2 sm:flex sm:flex-row items-stretch sm:items-center justify-center gap-2 sm:gap-6 max-w-[98vw] 2xl:max-w-[99vw] mx-auto p-1 sm:p-2">
                   {/* Local User Tile */}
                   <div
-                    className={`relative w-full h-full min-h-0 sm:h-auto sm:aspect-video sm:max-h-[85vh] xl:max-h-[88vh] rounded-2xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-2xl flex items-center justify-center transition-all duration-300 ease-out sm:flex-1 ${
-                      isLocalSpeaking
+                    className={`relative w-full h-full min-h-0 sm:h-auto sm:aspect-video sm:max-h-[85vh] xl:max-h-[88vh] rounded-2xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-2xl flex items-center justify-center transition-all duration-300 ease-out sm:flex-1 ${isLocalSpeaking
                         ? 'border-blue-400 ring-4 ring-[#0b5cff] shadow-2xl shadow-blue-500/40 z-10'
                         : 'border-slate-800/80 shadow-xl'
-                    }`}
+                      }`}
                   >
                     {camEnabled ? (
                       <video
@@ -6038,11 +6098,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                     return (
                       <div
                         key={participant.id}
-                        className={`relative w-full h-full min-h-0 sm:h-auto sm:aspect-video sm:max-h-[85vh] xl:max-h-[88vh] rounded-2xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-2xl flex items-center justify-center group transition-all duration-300 ease-out sm:flex-1 ${
-                          isRemoteSpeaking
+                        className={`relative w-full h-full min-h-0 sm:h-auto sm:aspect-video sm:max-h-[85vh] xl:max-h-[88vh] rounded-2xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-2xl flex items-center justify-center group transition-all duration-300 ease-out sm:flex-1 ${isRemoteSpeaking
                             ? 'border-blue-400 ring-4 ring-[#0b5cff] shadow-2xl shadow-blue-500/40 z-10'
                             : 'border-slate-800/80 shadow-xl'
-                        }`}
+                          }`}
                       >
                         {remoteStream && !isVideoStopped ? (
                           <video
@@ -6053,7 +6112,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                             ref={(el) => {
                               if (el && el.srcObject !== remoteStream) {
                                 el.srcObject = remoteStream;
-                                el.play().catch(() => {});
+                                el.play().catch(() => { });
                               }
                               if (el) {
                                 el.muted = isAudioMuted;
@@ -6106,11 +6165,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                           <button
                             type="button"
                             onClick={() => handleMuteParticipantAudio(participant.name)}
-                            className={`p-1.5 rounded-lg transition-all active:scale-95 ${
-                              isAudioMuted
+                            className={`p-1.5 rounded-lg transition-all active:scale-95 ${isAudioMuted
                                 ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
                                 : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                            }`}
+                              }`}
                             title={isAudioMuted ? 'Unmute sound for you' : isHost ? `Mute ${participant.name}` : `Mute ${participant.name} for you`}
                           >
                             {isAudioMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
@@ -6118,11 +6176,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                           <button
                             type="button"
                             onClick={() => handleStopParticipantVideo(participant.name)}
-                            className={`p-1.5 rounded-lg transition-all active:scale-95 ${
-                              isVideoStopped
+                            className={`p-1.5 rounded-lg transition-all active:scale-95 ${isVideoStopped
                                 ? 'bg-amber-500/20 text-amber-400 hover:bg-amber-500/30'
                                 : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                            }`}
+                              }`}
                             title={isVideoStopped ? 'Show video' : isHost ? `Stop ${participant.name}'s video` : `Hide ${participant.name}'s video for you`}
                           >
                             {isVideoStopped ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
@@ -6170,21 +6227,19 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               ) : (
                 /* Case 3: 3+ Participants - Responsive Dynamic Active-Speaker Grid */
                 <div
-                  className={`w-full h-full min-h-0 grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-4 max-w-[98vw] 2xl:max-w-[99vw] mx-auto items-stretch sm:items-center justify-center p-1 sm:p-2 ${
-                    visibleGridParticipants.length + 1 <= 4
+                  className={`w-full h-full min-h-0 grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-4 max-w-[98vw] 2xl:max-w-[99vw] mx-auto items-stretch sm:items-center justify-center p-1 sm:p-2 ${visibleGridParticipants.length + 1 <= 4
                       ? 'grid-rows-2 overflow-hidden'
                       : visibleGridParticipants.length + 1 <= 6
-                      ? 'grid-rows-3 overflow-hidden'
-                      : 'auto-rows-[minmax(140px,1fr)] overflow-y-auto overscroll-contain'
-                  } sm:grid-rows-none sm:auto-rows-auto sm:overflow-y-auto`}
+                        ? 'grid-rows-3 overflow-hidden'
+                        : 'auto-rows-[minmax(140px,1fr)] overflow-y-auto overscroll-contain'
+                    } sm:grid-rows-none sm:auto-rows-auto sm:overflow-y-auto`}
                 >
                   {/* Local User Tile */}
                   <div
-                    className={`relative w-full h-full min-h-0 sm:h-auto sm:aspect-video rounded-xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-xl sm:shadow-2xl flex items-center justify-center transition-all duration-300 sm:duration-500 ease-out sm:col-span-1 sm:max-h-[48vh] xl:max-h-[52vh] ${
-                      isLocalSpeaking
+                    className={`relative w-full h-full min-h-0 sm:h-auto sm:aspect-video rounded-xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-xl sm:shadow-2xl flex items-center justify-center transition-all duration-300 sm:duration-500 ease-out sm:col-span-1 sm:max-h-[48vh] xl:max-h-[52vh] ${isLocalSpeaking
                         ? 'border-blue-400 ring-2 sm:ring-4 ring-[#0b5cff] shadow-blue-500/40 z-10'
                         : 'border-slate-800/80 shadow-xl'
-                    }`}
+                      }`}
                   >
                     {camEnabled ? (
                       <video
@@ -6258,11 +6313,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                     return (
                       <div
                         key={participant.id}
-                        className={`relative w-full h-full min-h-0 sm:h-auto sm:aspect-video rounded-xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-xl sm:shadow-2xl flex items-center justify-center group transition-all duration-300 sm:duration-500 ease-out sm:col-span-1 sm:max-h-[48vh] xl:max-h-[52vh] ${
-                          isRemoteSpeaking
+                        className={`relative w-full h-full min-h-0 sm:h-auto sm:aspect-video rounded-xl sm:rounded-3xl bg-slate-900 border overflow-hidden shadow-xl sm:shadow-2xl flex items-center justify-center group transition-all duration-300 sm:duration-500 ease-out sm:col-span-1 sm:max-h-[48vh] xl:max-h-[52vh] ${isRemoteSpeaking
                             ? 'border-blue-400 ring-2 sm:ring-4 ring-[#0b5cff] shadow-blue-500/40 z-10'
                             : 'border-slate-800/80 shadow-xl'
-                        }`}
+                          }`}
                       >
                         {remoteStream && !isVideoStopped ? (
                           <video
@@ -6273,7 +6327,7 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                             ref={(el) => {
                               if (el && el.srcObject !== remoteStream) {
                                 el.srcObject = remoteStream;
-                                el.play().catch(() => {});
+                                el.play().catch(() => { });
                               }
                               if (el) {
                                 el.muted = isAudioMuted;
@@ -6326,11 +6380,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                           <button
                             type="button"
                             onClick={() => handleMuteParticipantAudio(participant.name)}
-                            className={`p-1.5 rounded-lg transition-all active:scale-95 ${
-                              isAudioMuted
+                            className={`p-1.5 rounded-lg transition-all active:scale-95 ${isAudioMuted
                                 ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
                                 : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                            }`}
+                              }`}
                             title={isAudioMuted ? 'Unmute sound for you' : isHost ? `Mute ${participant.name}` : `Mute ${participant.name} for you`}
                           >
                             {isAudioMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
@@ -6338,11 +6391,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                           <button
                             type="button"
                             onClick={() => handleStopParticipantVideo(participant.name)}
-                            className={`p-1.5 rounded-lg transition-all active:scale-95 ${
-                              isVideoStopped
+                            className={`p-1.5 rounded-lg transition-all active:scale-95 ${isVideoStopped
                                 ? 'bg-amber-500/20 text-amber-400 hover:bg-amber-500/30'
                                 : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                            }`}
+                              }`}
                             title={isVideoStopped ? 'Show video' : isHost ? `Stop ${participant.name}'s video` : `Hide ${participant.name}'s video for you`}
                           >
                             {isVideoStopped ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
@@ -6452,11 +6504,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                       setActivePanel('chat');
                       setUnreadChat(false);
                     }}
-                    className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${
-                      activePanel === 'chat'
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${activePanel === 'chat'
                         ? 'bg-blue-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                    }`}
+                      }`}
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                     <span>Chat</span>
@@ -6469,11 +6520,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                       triggerHaptic('light');
                       setActivePanel('people');
                     }}
-                    className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${
-                      activePanel === 'people'
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${activePanel === 'people'
                         ? 'bg-blue-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                    }`}
+                      }`}
                   >
                     <Users className="w-3.5 h-3.5" />
                     <span>People</span>
@@ -6488,11 +6538,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                       triggerHaptic('light');
                       setActivePanel('notes');
                     }}
-                    className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${
-                      activePanel === 'notes'
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${activePanel === 'notes'
                         ? 'bg-blue-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                    }`}
+                      }`}
                   >
                     <FileText className="w-3.5 h-3.5" />
                     <span>Notes</span>
@@ -6509,11 +6558,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                       triggerHaptic('light');
                       setActivePanel('info');
                     }}
-                    className={`p-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      activePanel === 'info'
+                    className={`p-1.5 rounded-lg text-xs font-semibold transition-all ${activePanel === 'info'
                         ? 'bg-blue-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                    }`}
+                      }`}
                     title="Meeting Details"
                   >
                     <Info className="w-3.5 h-3.5" />
@@ -6533,582 +6581,576 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                 </button>
               </div>
 
-            {/* Panel Body */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-              {/* PEOPLE TAB */}
-              {activePanel === 'people' && (
-                <div className="space-y-4">
-                  {/* Host Admission Queue */}
-                  {isHost && pendingRequests.length > 0 && (
-                    <div className="space-y-2 p-3 rounded-2xl bg-blue-950/40 border border-blue-600/40 animate-in fade-in">
-                      <div className="font-bold text-blue-300 flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
-                        <span>Admission Requests ({pendingRequests.length})</span>
-                      </div>
-                      {pendingRequests.map((req) => (
-                        <div
-                          key={req.id}
-                          className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-slate-800"
-                        >
-                          <span className="font-semibold text-white truncate mr-2">{req.name}</span>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleAdmitGuest(req)}
-                              className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs"
-                            >
-                              Admit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDenyGuest(req)}
-                              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-red-400"
-                            >
-                              <UserX className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
+              {/* Panel Body */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+                {/* PEOPLE TAB */}
+                {activePanel === 'people' && (
+                  <div className="space-y-4">
+                    {/* Host Admission Queue */}
+                    {isHost && pendingRequests.length > 0 && (
+                      <div className="space-y-2 p-3 rounded-2xl bg-blue-950/40 border border-blue-600/40 animate-in fade-in">
+                        <div className="font-bold text-blue-300 flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
+                          <span>Admission Requests ({pendingRequests.length})</span>
                         </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Active Participants List with Moderation Controls */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between pb-1">
-                      <div className="text-[11px] font-bold uppercase text-slate-400 tracking-wider">
-                        In Call ({1 + otherParticipants.length})
-                      </div>
-                      {isHost && otherParticipants.length > 0 && (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={handleMuteAllAudio}
-                            className="px-2 py-1 rounded-lg bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 text-red-300 font-semibold text-[10px] flex items-center gap-1 transition-all active:scale-95 shadow-sm"
-                            title="Mute microphones for all participants"
+                        {pendingRequests.map((req) => (
+                          <div
+                            key={req.id}
+                            className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-slate-800"
                           >
-                            <MicOff className="w-3 h-3 text-red-400" />
-                            <span>Mute all</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleStopAllVideo}
-                            className="px-2 py-1 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/30 text-amber-300 font-semibold text-[10px] flex items-center gap-1 transition-all active:scale-95 shadow-sm"
-                            title="Turn off video cameras for all participants"
-                          >
-                            <VideoOff className="w-3 h-3 text-amber-400" />
-                            <span>Stop all video</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Local User Tile in People List */}
-                    <div className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-slate-800/60 bg-slate-900/60 border border-slate-800">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-md">
-                          {userName ? userName.slice(0, 2).toUpperCase() : 'ME'}
-                        </div>
-                        <div className="truncate">
-                          <div className="font-semibold text-white truncate">{userName || 'You'} (You)</div>
-                          <div className="text-[10px] text-slate-400 font-medium flex items-center gap-1.5">
-                            <span>{isHost ? 'Meeting Host' : 'Participant'}</span>
-                            {handRaised && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-bold">
-                                <Hand className="w-2.5 h-2.5" /> Hand raised
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0 text-slate-400">
-                        {handRaised && (
-                          <span className="p-1 rounded-md bg-amber-500/20 text-amber-400" title="Hand raised">
-                            <Hand className="w-3.5 h-3.5" />
-                          </span>
-                        )}
-                        {!micEnabled ? (
-                          <MicOff className="w-3.5 h-3.5 text-red-400" />
-                        ) : (
-                          <Mic className="w-3.5 h-3.5 text-emerald-400" />
-                        )}
-                        {!camEnabled && (
-                          <VideoOff className="w-3.5 h-3.5 text-amber-400" />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Remote Participants */}
-                    {otherParticipants.map((p) => {
-                      const isAudioMuted = p.audioEnabled === false || Boolean(locallyMutedAudio[p.name]);
-                      const isVideoStopped = p.videoEnabled === false || Boolean(locallyMutedVideo[p.name]);
-                      return (
-                        <div
-                          key={p.id}
-                          className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-slate-800/60 bg-slate-900/30 border border-slate-800/50 transition-colors"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-slate-700 to-slate-600 text-slate-200 font-bold text-xs flex items-center justify-center shrink-0">
-                              {p.name.slice(0, 2).toUpperCase()}
-                            </div>
-                            <div className="truncate">
-                              <div className="font-semibold text-slate-200 truncate">{p.name}</div>
-                              <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
-                                <span>{p.isHost ? 'Host' : 'Guest'}</span>
-                                {p.handRaised && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-bold">
-                                    <Hand className="w-2.5 h-2.5" /> Raised
-                                  </span>
-                                )}
-                                {isAudioMuted && <span className="text-red-400 font-medium">• Muted</span>}
-                                {isVideoStopped && <span className="text-amber-400 font-medium">• Video off</span>}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {p.handRaised && (
-                              <span className="p-1 rounded-md bg-amber-500/20 text-amber-400" title="Hand raised">
-                                <Hand className="w-3.5 h-3.5" />
-                              </span>
-                            )}
-                            {/* Mute / Unmute Audio Button */}
-                            <button
-                              type="button"
-                              onClick={() => handleMuteParticipantAudio(p.name)}
-                              className={`p-1.5 rounded-xl border transition-all active:scale-95 ${
-                                isAudioMuted
-                                  ? 'bg-red-500/20 border-red-500/30 text-red-400 hover:bg-red-500/30'
-                                  : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-700'
-                              }`}
-                              title={
-                                isAudioMuted
-                                  ? 'Unmute sound for you'
-                                  : isHost
-                                  ? `Mute ${p.name}'s microphone`
-                                  : `Mute ${p.name}'s sound for you`
-                              }
-                            >
-                              {isAudioMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                            </button>
-
-                            {/* Stop / Show Video Button */}
-                            <button
-                              type="button"
-                              onClick={() => handleStopParticipantVideo(p.name)}
-                              className={`p-1.5 rounded-xl border transition-all active:scale-95 ${
-                                isVideoStopped
-                                  ? 'bg-amber-500/20 border-amber-500/30 text-amber-400 hover:bg-amber-500/30'
-                                  : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-700'
-                              }`}
-                              title={
-                                isVideoStopped
-                                  ? 'Show video'
-                                  : isHost
-                                  ? `Stop ${p.name}'s video camera`
-                                  : `Hide ${p.name}'s video for you`
-                              }
-                            >
-                              {isVideoStopped ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
-                            </button>
-
-                            {/* Make Host Button (Host can promote attendee to Host) */}
-                            {isHost && !p.isHost && (
+                            <span className="font-semibold text-white truncate mr-2">{req.name}</span>
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => handlePromoteToHost(p)}
-                                className="px-2 py-1.5 rounded-xl border border-purple-500/40 bg-purple-600/20 hover:bg-purple-600/40 text-purple-300 hover:text-white transition-all active:scale-95 flex items-center gap-1 text-[10px] font-semibold shadow-sm"
-                                title={`Promote ${p.name} to Host (gives them full host power)`}
+                                onClick={() => handleAdmitGuest(req)}
+                                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs"
                               >
-                                <ShieldCheck className="w-3.5 h-3.5 text-purple-400" />
-                                <span className="hidden sm:inline">Make Host</span>
+                                Admit
                               </button>
-                            )}
+                              <button
+                                type="button"
+                                onClick={() => handleDenyGuest(req)}
+                                className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-red-400"
+                              >
+                                <UserX className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Active Participants List with Moderation Controls */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between pb-1">
+                        <div className="text-[11px] font-bold uppercase text-slate-400 tracking-wider">
+                          In Call ({1 + otherParticipants.length})
+                        </div>
+                        {isHost && otherParticipants.length > 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={handleMuteAllAudio}
+                              className="px-2 py-1 rounded-lg bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 text-red-300 font-semibold text-[10px] flex items-center gap-1 transition-all active:scale-95 shadow-sm"
+                              title="Mute microphones for all participants"
+                            >
+                              <MicOff className="w-3 h-3 text-red-400" />
+                              <span>Mute all</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleStopAllVideo}
+                              className="px-2 py-1 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/30 text-amber-300 font-semibold text-[10px] flex items-center gap-1 transition-all active:scale-95 shadow-sm"
+                              title="Turn off video cameras for all participants"
+                            >
+                              <VideoOff className="w-3 h-3 text-amber-400" />
+                              <span>Stop all video</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Local User Tile in People List */}
+                      <div className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-slate-800/60 bg-slate-900/60 border border-slate-800">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-md">
+                            {userName ? userName.slice(0, 2).toUpperCase() : 'ME'}
+                          </div>
+                          <div className="truncate">
+                            <div className="font-semibold text-white truncate">{userName || 'You'} (You)</div>
+                            <div className="text-[10px] text-slate-400 font-medium flex items-center gap-1.5">
+                              <span>{isHost ? 'Meeting Host' : 'Participant'}</span>
+                              {handRaised && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-bold">
+                                  <Hand className="w-2.5 h-2.5" /> Hand raised
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* CHAT TAB - Apple iMessage / Google Meet Refined Style */}
-              {activePanel === 'chat' && (
-                <div className="h-full flex flex-col justify-between space-y-3">
-                  <div className="space-y-3 overflow-y-auto max-h-[46vh] sm:max-h-[62vh] pr-1">
-                    {chatMessages.length === 0 ? (
-                      <div className="text-center py-10 space-y-2 text-slate-400">
-                        <MessageSquare className="w-8 h-8 mx-auto text-slate-600" />
-                        <p className="font-semibold text-slate-300">No messages yet</p>
-                        <p className="text-[11px] text-slate-500">Messages sent here are visible to everyone.</p>
+                        <div className="flex items-center gap-1.5 shrink-0 text-slate-400">
+                          {handRaised && (
+                            <span className="p-1 rounded-md bg-amber-500/20 text-amber-400" title="Hand raised">
+                              <Hand className="w-3.5 h-3.5" />
+                            </span>
+                          )}
+                          {!micEnabled ? (
+                            <MicOff className="w-3.5 h-3.5 text-red-400" />
+                          ) : (
+                            <Mic className="w-3.5 h-3.5 text-emerald-400" />
+                          )}
+                          {!camEnabled && (
+                            <VideoOff className="w-3.5 h-3.5 text-amber-400" />
+                          )}
+                        </div>
                       </div>
-                    ) : (
-                      chatMessages.map((msg) => {
-                        const isMe =
-                          msg.sender === (userName || (isHost ? 'Host' : 'You')) ||
-                          msg.sender === 'You';
-                        const isBot = msg.sender === 'JUMMP Bot';
 
-                        if (isBot) {
-                          return (
-                            <div key={msg.id} className="flex justify-center my-2">
-                              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-950/80 border border-slate-800/80 text-[11px] text-slate-400 shadow-sm">
-                                <Sparkles className="w-3 h-3 text-blue-400" />
-                                <span>{msg.text}</span>
+                      {/* Remote Participants */}
+                      {otherParticipants.map((p) => {
+                        const isAudioMuted = p.audioEnabled === false || Boolean(locallyMutedAudio[p.name]);
+                        const isVideoStopped = p.videoEnabled === false || Boolean(locallyMutedVideo[p.name]);
+                        return (
+                          <div
+                            key={p.id}
+                            className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-slate-800/60 bg-slate-900/30 border border-slate-800/50 transition-colors"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-slate-700 to-slate-600 text-slate-200 font-bold text-xs flex items-center justify-center shrink-0">
+                                {p.name.slice(0, 2).toUpperCase()}
+                              </div>
+                              <div className="truncate">
+                                <div className="font-semibold text-slate-200 truncate">{p.name}</div>
+                                <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
+                                  <span>{p.isHost ? 'Host' : 'Guest'}</span>
+                                  {p.handRaised && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-bold">
+                                      <Hand className="w-2.5 h-2.5" /> Raised
+                                    </span>
+                                  )}
+                                  {isAudioMuted && <span className="text-red-400 font-medium">• Muted</span>}
+                                  {isVideoStopped && <span className="text-amber-400 font-medium">• Video off</span>}
+                                </div>
                               </div>
                             </div>
-                          );
-                        }
+                            <div className="flex items-center gap-1 shrink-0">
+                              {p.handRaised && (
+                                <span className="p-1 rounded-md bg-amber-500/20 text-amber-400" title="Hand raised">
+                                  <Hand className="w-3.5 h-3.5" />
+                                </span>
+                              )}
+                              {/* Mute / Unmute Audio Button */}
+                              <button
+                                type="button"
+                                onClick={() => handleMuteParticipantAudio(p.name)}
+                                className={`p-1.5 rounded-xl border transition-all active:scale-95 ${isAudioMuted
+                                    ? 'bg-red-500/20 border-red-500/30 text-red-400 hover:bg-red-500/30'
+                                    : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-700'
+                                  }`}
+                                title={
+                                  isAudioMuted
+                                    ? 'Unmute sound for you'
+                                    : isHost
+                                      ? `Mute ${p.name}'s microphone`
+                                      : `Mute ${p.name}'s sound for you`
+                                }
+                              >
+                                {isAudioMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                              </button>
 
-                        if (isMe) {
+                              {/* Stop / Show Video Button */}
+                              <button
+                                type="button"
+                                onClick={() => handleStopParticipantVideo(p.name)}
+                                className={`p-1.5 rounded-xl border transition-all active:scale-95 ${isVideoStopped
+                                    ? 'bg-amber-500/20 border-amber-500/30 text-amber-400 hover:bg-amber-500/30'
+                                    : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-700'
+                                  }`}
+                                title={
+                                  isVideoStopped
+                                    ? 'Show video'
+                                    : isHost
+                                      ? `Stop ${p.name}'s video camera`
+                                      : `Hide ${p.name}'s video for you`
+                                }
+                              >
+                                {isVideoStopped ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
+                              </button>
+
+                              {/* Make Host Button (Host can promote attendee to Host) */}
+                              {isHost && !p.isHost && (
+                                <button
+                                  type="button"
+                                  onClick={() => handlePromoteToHost(p)}
+                                  className="px-2 py-1.5 rounded-xl border border-purple-500/40 bg-purple-600/20 hover:bg-purple-600/40 text-purple-300 hover:text-white transition-all active:scale-95 flex items-center gap-1 text-[10px] font-semibold shadow-sm"
+                                  title={`Promote ${p.name} to Host (gives them full host power)`}
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5 text-purple-400" />
+                                  <span className="hidden sm:inline">Make Host</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* CHAT TAB - Apple iMessage / Google Meet Refined Style */}
+                {activePanel === 'chat' && (
+                  <div className="h-full flex flex-col justify-between space-y-3">
+                    <div className="space-y-3 overflow-y-auto max-h-[46vh] sm:max-h-[62vh] pr-1">
+                      {chatMessages.length === 0 ? (
+                        <div className="text-center py-10 space-y-2 text-slate-400">
+                          <MessageSquare className="w-8 h-8 mx-auto text-slate-600" />
+                          <p className="font-semibold text-slate-300">No messages yet</p>
+                          <p className="text-[11px] text-slate-500">Messages sent here are visible to everyone.</p>
+                        </div>
+                      ) : (
+                        chatMessages.map((msg) => {
+                          const isMe =
+                            msg.sender === (userName || (isHost ? 'Host' : 'You')) ||
+                            msg.sender === 'You';
+                          const isBot = msg.sender === 'JUMMP Bot';
+
+                          if (isBot) {
+                            return (
+                              <div key={msg.id} className="flex justify-center my-2">
+                                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-950/80 border border-slate-800/80 text-[11px] text-slate-400 shadow-sm">
+                                  <Sparkles className="w-3 h-3 text-blue-400" />
+                                  <span>{msg.text}</span>
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          if (isMe) {
+                            return (
+                              <div key={msg.id} className="flex flex-col items-end space-y-1">
+                                <div className="flex items-center gap-1 text-[10px] text-slate-400 mr-1 font-medium">
+                                  <span>You</span>
+                                  <span>•</span>
+                                  <span>{msg.time}</span>
+                                </div>
+                                <div className="max-w-[85%] bg-gradient-to-br from-[#0b5cff] to-[#0a4ed4] text-white px-3.5 py-2 rounded-2xl rounded-tr-sm text-xs leading-relaxed shadow-md shadow-blue-500/10 break-words selection:bg-white/30">
+                                  {msg.text}
+                                </div>
+                              </div>
+                            );
+                          }
+
                           return (
-                            <div key={msg.id} className="flex flex-col items-end space-y-1">
-                              <div className="flex items-center gap-1 text-[10px] text-slate-400 mr-1 font-medium">
-                                <span>You</span>
+                            <div key={msg.id} className="flex flex-col items-start space-y-1">
+                              <div className="flex items-center gap-1.5 text-[10px] text-slate-400 ml-1 font-medium">
+                                <span className="font-bold text-blue-300">{msg.sender}</span>
                                 <span>•</span>
                                 <span>{msg.time}</span>
                               </div>
-                              <div className="max-w-[85%] bg-gradient-to-br from-[#0b5cff] to-[#0a4ed4] text-white px-3.5 py-2 rounded-2xl rounded-tr-sm text-xs leading-relaxed shadow-md shadow-blue-500/10 break-words selection:bg-white/30">
+                              <div className="max-w-[85%] bg-slate-800/90 text-slate-100 px-3.5 py-2 rounded-2xl rounded-tl-sm text-xs leading-relaxed border border-white/5 break-words shadow-sm">
                                 {msg.text}
                               </div>
                             </div>
                           );
-                        }
-
-                        return (
-                          <div key={msg.id} className="flex flex-col items-start space-y-1">
-                            <div className="flex items-center gap-1.5 text-[10px] text-slate-400 ml-1 font-medium">
-                              <span className="font-bold text-blue-300">{msg.sender}</span>
-                              <span>•</span>
-                              <span>{msg.time}</span>
-                            </div>
-                            <div className="max-w-[85%] bg-slate-800/90 text-slate-100 px-3.5 py-2 rounded-2xl rounded-tl-sm text-xs leading-relaxed border border-white/5 break-words shadow-sm">
-                              {msg.text}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                    <div ref={chatEndRef} />
-                  </div>
-
-                  {/* Chat Input Container */}
-                  <div className="pt-2 space-y-2 border-t border-slate-800">
-                    {/* Quick Emojis Row */}
-                    <div className="flex items-center gap-1.5 px-1">
-                      {['👍', '❤️', '👏', '🔥', '😂', '🎉'].map((emoji) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          onClick={() => {
-                            setNewChatText((prev) => prev + emoji);
-                          }}
-                          className="px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs transition-colors hover:scale-110 active:scale-95"
-                          title={`Insert ${emoji}`}
-                        >
-                          {emoji}
-                        </button>
-                      ))}
+                        })
+                      )}
+                      <div ref={chatEndRef} />
                     </div>
 
+                    {/* Chat Input Container */}
+                    <div className="pt-2 space-y-2 border-t border-slate-800">
+                      {/* Quick Emojis Row */}
+                      <div className="flex items-center gap-1.5 px-1">
+                        {['👍', '❤️', '👏', '🔥', '😂', '🎉'].map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => {
+                              setNewChatText((prev) => prev + emoji);
+                            }}
+                            className="px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs transition-colors hover:scale-110 active:scale-95"
+                            title={`Insert ${emoji}`}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleSendChat();
+                        }}
+                        className="flex gap-2 items-center bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 focus-within:border-blue-500/80 focus-within:ring-2 focus-within:ring-blue-500/20 transition-all"
+                      >
+                        <input
+                          type="text"
+                          value={newChatText}
+                          onChange={(e) => setNewChatText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              handleSendChat();
+                            }
+                          }}
+                          placeholder="Send a message to everyone..."
+                          className="flex-1 bg-transparent text-xs px-3 py-1.5 text-white outline-none placeholder:text-slate-500"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!newChatText.trim()}
+                          className={`p-2 rounded-xl text-white transition-all ${newChatText.trim()
+                              ? 'bg-[#0b5cff] hover:bg-[#0a75e7] shadow-md shadow-blue-500/25 active:scale-95'
+                              : 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-60'
+                            }`}
+                          title="Send message"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+                )}
+
+                {/* INFO TAB */}
+                {activePanel === 'info' && (
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="font-bold text-sm text-white mb-1">Meeting Details</h4>
+                      <p className="text-slate-400 text-xs">Share this link or QR code to invite others to join.</p>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 font-mono text-[11px] break-all text-blue-300 select-all shadow-inner">
+                      {getMeetingUrl(meetingId)}
+                    </div>
+
+                    {/* Share & Copy Buttons */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={copyMeetingLink}
+                        className="py-2.5 px-3 rounded-xl bg-[#0b5cff] hover:bg-[#0a75e7] active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-blue-500/25 transition-all"
+                      >
+                        {copied ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
+                        <span>{copied ? 'Copied' : 'Copy link'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={shareMeetingQr}
+                        className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-98 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 border border-slate-700 transition-all"
+                        title="Share meeting invitation"
+                      >
+                        <Share2 className="w-4 h-4 text-blue-400" />
+                        <span>Share</span>
+                      </button>
+                    </div>
+
+                    {/* QR Code Section with Show/Hide and Download JPG */}
+                    <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                            <QrCode className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h5 className="font-semibold text-xs text-white">Meeting QR Code</h5>
+                            <p className="text-[10px] text-slate-400">Scan on phone to join call</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowInfoQr(!showInfoQr)}
+                          className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 transition-colors px-2 py-1 rounded-lg hover:bg-slate-800"
+                        >
+                          {showInfoQr ? 'Hide QR' : 'Show QR'}
+                        </button>
+                      </div>
+
+                      {showInfoQr && (
+                        <div className="space-y-3 pt-1 animate-in fade-in duration-150">
+                          <div className="flex justify-center p-3 rounded-xl bg-white shadow-inner">
+                            {qrDataUrl ? (
+                              <Image
+                                src={qrDataUrl}
+                                alt={`QR Code for ${meetingId}`}
+                                width={176}
+                                height={176}
+                                unoptimized
+                                className="w-44 h-44 object-contain rounded"
+                              />
+                            ) : (
+                              <div className="w-44 h-44 flex items-center justify-center text-slate-600 text-xs font-mono">
+                                Generating QR...
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={downloadQrJpg}
+                              className="w-full py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 border border-slate-700 hover:border-slate-600 transition-all"
+                              title="Download QR code in .jpg format"
+                            >
+                              <Download className="w-3.5 h-3.5 text-emerald-400" />
+                              <span>Download .JPG</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={shareMeetingQr}
+                              className="w-full py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 border border-slate-700 hover:border-slate-600 transition-all"
+                              title="Share QR code"
+                            >
+                              <Share2 className="w-3.5 h-3.5 text-blue-400" />
+                              <span>Share QR</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center gap-2.5 text-slate-400 text-[11px]">
+                      <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>Peer-to-peer encrypted connection active</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* NOTES TAB */}
+                {activePanel === 'notes' && (
+                  <div className="flex flex-col h-full space-y-3">
+                    {/* Notes Header Bar with Actions */}
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+                      <div className="flex items-center gap-2">
+                        <div className="p-2 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400">
+                          <FileText className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h4 className="font-bold text-xs text-white">Live Meeting Notes</h4>
+                          <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                            <span>AI Speech Recognition Active</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={copyAllNotes}
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+                          title="Copy all notes to clipboard"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={downloadNotes}
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+                          title="Download notes as Word document (.doc)"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm('Clear all meeting transcripts and notes?')) {
+                              setMeetingNotes([]);
+                              setInterimTranscript(null);
+                            }
+                          }}
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-900/50 text-slate-400 hover:text-red-300 transition-colors"
+                          title="Clear notes"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Transcripts Stream */}
+                    <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 max-h-[calc(100vh-300px)] sm:max-h-[50vh]">
+                      {meetingNotes.length === 0 && !interimTranscript ? (
+                        <div className="text-center py-8 text-slate-500 space-y-2">
+                          <FileText className="w-8 h-8 mx-auto opacity-40 text-blue-400" />
+                          <p className="text-xs">No notes yet. Start speaking into your mic to see live transcripts.</p>
+                        </div>
+                      ) : (
+                        meetingNotes.map((note) => {
+                          const isMe =
+                            note.speaker.trim().toLowerCase() ===
+                            (userName || (isHost ? 'Host' : 'Guest')).trim().toLowerCase();
+
+                          return (
+                            <div
+                              key={note.id}
+                              className="bg-slate-900/90 rounded-2xl p-3 border border-slate-800/80 hover:border-slate-700/80 transition-all shadow-sm"
+                            >
+                              <div className="flex items-center justify-between mb-1.5">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`w-2 h-2 rounded-full ${isMe ? 'bg-blue-400 shadow-xs shadow-blue-400/50' : 'bg-indigo-400 shadow-xs shadow-indigo-400/50'
+                                      }`}
+                                  />
+                                  <span
+                                    className={`font-bold text-xs ${isMe ? 'text-blue-300' : 'text-indigo-300'
+                                      }`}
+                                  >
+                                    {note.speaker}
+                                  </span>
+                                  {note.isAutoTranscript && (
+                                    <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-400 border border-slate-700/50">
+                                      Spoken
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[10px] text-slate-500 font-mono">{note.time}</span>
+                              </div>
+                              <div className="text-xs text-slate-200 leading-relaxed font-sans pl-3 border-l-2 border-slate-700/70 break-words whitespace-pre-line">
+                                <div className="font-bold text-slate-300 mb-1">{note.speaker} :</div>
+                                <div className="text-slate-100 pl-0.5">&ldquo;{formatSpokenText(note.text)}&rdquo;</div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+
+                      {/* LIVE INTERIM TRANSCRIPT (Active speaker speaking right now) */}
+                      {interimTranscript && (
+                        <div className="bg-blue-950/40 rounded-2xl p-3 border border-blue-500/50 animate-pulse shadow-md">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <div className="flex items-center gap-2">
+                              <div className="flex items-end gap-0.5 h-3">
+                                <span className="w-1 bg-blue-400 rounded-full animate-voice-bar-1" />
+                                <span className="w-1 bg-blue-400 rounded-full animate-voice-bar-2" />
+                                <span className="w-1 bg-blue-400 rounded-full animate-voice-bar-3" />
+                              </div>
+                              <span className="font-bold text-xs text-blue-300">
+                                {interimTranscript.speaker} (Speaking...)
+                              </span>
+                            </div>
+                            <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-blue-500/25 text-blue-300 font-semibold uppercase tracking-wider">
+                              Live
+                            </span>
+                          </div>
+                          <div className="text-xs text-blue-100 italic leading-relaxed pl-3 border-l-2 border-blue-400/80 break-words whitespace-pre-line">
+                            <div className="font-bold text-blue-300 not-italic mb-1">{interimTranscript.speaker} :</div>
+                            <div className="pl-0.5 text-blue-100">&ldquo;{formatSpokenText(interimTranscript.text)}&rdquo;</div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div ref={notesEndRef} />
+                    </div>
+
+                    {/* Manual Note Add Input */}
                     <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        handleSendChat();
-                      }}
-                      className="flex gap-2 items-center bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 focus-within:border-blue-500/80 focus-within:ring-2 focus-within:ring-blue-500/20 transition-all"
+                      onSubmit={handleAddCustomNote}
+                      className="pt-2 border-t border-slate-800 flex gap-2 items-center"
                     >
                       <input
                         type="text"
-                        value={newChatText}
-                        onChange={(e) => setNewChatText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            handleSendChat();
-                          }
-                        }}
-                        placeholder="Send a message to everyone..."
-                        className="flex-1 bg-transparent text-xs px-3 py-1.5 text-white outline-none placeholder:text-slate-500"
+                        value={newCustomNote}
+                        onChange={(e) => setNewCustomNote(e.target.value)}
+                        placeholder="Add a custom note or summary..."
+                        className="flex-1 bg-slate-900 border border-slate-800 focus:border-blue-500/80 focus:ring-1 focus:ring-blue-500/30 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none transition-all"
                       />
                       <button
                         type="submit"
-                        disabled={!newChatText.trim()}
-                        className={`p-2 rounded-xl text-white transition-all ${
-                          newChatText.trim()
-                            ? 'bg-[#0b5cff] hover:bg-[#0a75e7] shadow-md shadow-blue-500/25 active:scale-95'
+                        disabled={!newCustomNote.trim()}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all ${newCustomNote.trim()
+                            ? 'bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-500/25 active:scale-95'
                             : 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-60'
-                        }`}
-                        title="Send message"
+                          }`}
                       >
-                        <Send className="w-3.5 h-3.5" />
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add</span>
                       </button>
                     </form>
                   </div>
-                </div>
-              )}
-
-              {/* INFO TAB */}
-              {activePanel === 'info' && (
-                <div className="space-y-4">
-                  <div>
-                    <h4 className="font-bold text-sm text-white mb-1">Meeting Details</h4>
-                    <p className="text-slate-400 text-xs">Share this link or QR code to invite others to join.</p>
-                  </div>
-
-                  <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 font-mono text-[11px] break-all text-blue-300 select-all shadow-inner">
-                    {getMeetingUrl(meetingId)}
-                  </div>
-
-                  {/* Share & Copy Buttons */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={copyMeetingLink}
-                      className="py-2.5 px-3 rounded-xl bg-[#0b5cff] hover:bg-[#0a75e7] active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-blue-500/25 transition-all"
-                    >
-                      {copied ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
-                      <span>{copied ? 'Copied' : 'Copy link'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={shareMeetingQr}
-                      className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-98 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 border border-slate-700 transition-all"
-                      title="Share meeting invitation"
-                    >
-                      <Share2 className="w-4 h-4 text-blue-400" />
-                      <span>Share</span>
-                    </button>
-                  </div>
-
-                  {/* QR Code Section with Show/Hide and Download JPG */}
-                  <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                          <QrCode className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <h5 className="font-semibold text-xs text-white">Meeting QR Code</h5>
-                          <p className="text-[10px] text-slate-400">Scan on phone to join call</p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowInfoQr(!showInfoQr)}
-                        className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 transition-colors px-2 py-1 rounded-lg hover:bg-slate-800"
-                      >
-                        {showInfoQr ? 'Hide QR' : 'Show QR'}
-                      </button>
-                    </div>
-
-                    {showInfoQr && (
-                      <div className="space-y-3 pt-1 animate-in fade-in duration-150">
-                        <div className="flex justify-center p-3 rounded-xl bg-white shadow-inner">
-                          {qrDataUrl ? (
-                            <Image
-                              src={qrDataUrl}
-                              alt={`QR Code for ${meetingId}`}
-                              width={176}
-                              height={176}
-                              unoptimized
-                              className="w-44 h-44 object-contain rounded"
-                            />
-                          ) : (
-                            <div className="w-44 h-44 flex items-center justify-center text-slate-600 text-xs font-mono">
-                              Generating QR...
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={downloadQrJpg}
-                            className="w-full py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 border border-slate-700 hover:border-slate-600 transition-all"
-                            title="Download QR code in .jpg format"
-                          >
-                            <Download className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>Download .JPG</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={shareMeetingQr}
-                            className="w-full py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 border border-slate-700 hover:border-slate-600 transition-all"
-                            title="Share QR code"
-                          >
-                            <Share2 className="w-3.5 h-3.5 text-blue-400" />
-                            <span>Share QR</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center gap-2.5 text-slate-400 text-[11px]">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Peer-to-peer encrypted connection active</span>
-                  </div>
-                </div>
-              )}
-
-              {/* NOTES TAB */}
-              {activePanel === 'notes' && (
-                <div className="flex flex-col h-full space-y-3">
-                  {/* Notes Header Bar with Actions */}
-                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
-                    <div className="flex items-center gap-2">
-                      <div className="p-2 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400">
-                        <FileText className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <h4 className="font-bold text-xs text-white">Live Meeting Notes</h4>
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                          <span>AI Speech Recognition Active</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={copyAllNotes}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
-                        title="Copy all notes to clipboard"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={downloadNotes}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
-                        title="Download notes as Word document (.doc)"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm('Clear all meeting transcripts and notes?')) {
-                            setMeetingNotes([]);
-                            setInterimTranscript(null);
-                          }
-                        }}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-900/50 text-slate-400 hover:text-red-300 transition-colors"
-                        title="Clear notes"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Transcripts Stream */}
-                  <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 max-h-[calc(100vh-300px)] sm:max-h-[50vh]">
-                    {meetingNotes.length === 0 && !interimTranscript ? (
-                      <div className="text-center py-8 text-slate-500 space-y-2">
-                        <FileText className="w-8 h-8 mx-auto opacity-40 text-blue-400" />
-                        <p className="text-xs">No notes yet. Start speaking into your mic to see live transcripts.</p>
-                      </div>
-                    ) : (
-                      meetingNotes.map((note) => {
-                        const isMe =
-                          note.speaker.trim().toLowerCase() ===
-                          (userName || (isHost ? 'Host' : 'Guest')).trim().toLowerCase();
-
-                        return (
-                          <div
-                            key={note.id}
-                            className="bg-slate-900/90 rounded-2xl p-3 border border-slate-800/80 hover:border-slate-700/80 transition-all shadow-sm"
-                          >
-                            <div className="flex items-center justify-between mb-1.5">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={`w-2 h-2 rounded-full ${
-                                    isMe ? 'bg-blue-400 shadow-xs shadow-blue-400/50' : 'bg-indigo-400 shadow-xs shadow-indigo-400/50'
-                                  }`}
-                                />
-                                <span
-                                  className={`font-bold text-xs ${
-                                    isMe ? 'text-blue-300' : 'text-indigo-300'
-                                  }`}
-                                >
-                                  {note.speaker}
-                                </span>
-                                {note.isAutoTranscript && (
-                                  <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-400 border border-slate-700/50">
-                                    Spoken
-                                  </span>
-                                )}
-                              </div>
-                              <span className="text-[10px] text-slate-500 font-mono">{note.time}</span>
-                            </div>
-                            <div className="text-xs text-slate-200 leading-relaxed font-sans pl-3 border-l-2 border-slate-700/70 break-words whitespace-pre-line">
-                              <div className="font-bold text-slate-300 mb-1">{note.speaker} :</div>
-                              <div className="text-slate-100 pl-0.5">&ldquo;{formatSpokenText(note.text)}&rdquo;</div>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-
-                    {/* LIVE INTERIM TRANSCRIPT (Active speaker speaking right now) */}
-                    {interimTranscript && (
-                      <div className="bg-blue-950/40 rounded-2xl p-3 border border-blue-500/50 animate-pulse shadow-md">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <div className="flex items-center gap-2">
-                            <div className="flex items-end gap-0.5 h-3">
-                              <span className="w-1 bg-blue-400 rounded-full animate-voice-bar-1" />
-                              <span className="w-1 bg-blue-400 rounded-full animate-voice-bar-2" />
-                              <span className="w-1 bg-blue-400 rounded-full animate-voice-bar-3" />
-                            </div>
-                            <span className="font-bold text-xs text-blue-300">
-                              {interimTranscript.speaker} (Speaking...)
-                            </span>
-                          </div>
-                          <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-blue-500/25 text-blue-300 font-semibold uppercase tracking-wider">
-                            Live
-                          </span>
-                        </div>
-                        <div className="text-xs text-blue-100 italic leading-relaxed pl-3 border-l-2 border-blue-400/80 break-words whitespace-pre-line">
-                          <div className="font-bold text-blue-300 not-italic mb-1">{interimTranscript.speaker} :</div>
-                          <div className="pl-0.5 text-blue-100">&ldquo;{formatSpokenText(interimTranscript.text)}&rdquo;</div>
-                        </div>
-                      </div>
-                    )}
-
-                    <div ref={notesEndRef} />
-                  </div>
-
-                  {/* Manual Note Add Input */}
-                  <form
-                    onSubmit={handleAddCustomNote}
-                    className="pt-2 border-t border-slate-800 flex gap-2 items-center"
-                  >
-                    <input
-                      type="text"
-                      value={newCustomNote}
-                      onChange={(e) => setNewCustomNote(e.target.value)}
-                      placeholder="Add a custom note or summary..."
-                      className="flex-1 bg-slate-900 border border-slate-800 focus:border-blue-500/80 focus:ring-1 focus:ring-blue-500/30 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none transition-all"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!newCustomNote.trim()}
-                      className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                        newCustomNote.trim()
-                          ? 'bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-500/25 active:scale-95'
-                          : 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-60'
-                      }`}
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add</span>
-                    </button>
-                  </form>
-                </div>
-              )}
-            </div>
-          </aside>
-        </>
-      )}
+                )}
+              </div>
+            </aside>
+          </>
+        )}
       </div>
 
       {/* FLOATING EMOJI REACTIONS PICKER (Mobile & Desktop) */}
@@ -7144,15 +7186,14 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             <button
               type="button"
               onClick={toggleMic}
-              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${
-                pendingMicRequest
+              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${pendingMicRequest
                   ? 'bg-purple-900/60 text-purple-200 border-purple-400 animate-pulse ring-2 ring-purple-500/50 shadow-lg shadow-purple-500/20'
                   : micEnabled
-                  ? audioVolume > 15
-                    ? 'bg-slate-800 text-white border-emerald-400 ring-2 ring-emerald-400/80 shadow-lg shadow-emerald-500/20'
-                    : 'bg-slate-800/90 hover:bg-slate-700 text-white border-white/10'
-                  : 'bg-red-600 hover:bg-red-700 text-white border-red-500/50 shadow-lg shadow-red-600/30'
-              }`}
+                    ? audioVolume > 15
+                      ? 'bg-slate-800 text-white border-emerald-400 ring-2 ring-emerald-400/80 shadow-lg shadow-emerald-500/20'
+                      : 'bg-slate-800/90 hover:bg-slate-700 text-white border-white/10'
+                    : 'bg-red-600 hover:bg-red-700 text-white border-red-500/50 shadow-lg shadow-red-600/30'
+                }`}
             >
               {pendingMicRequest ? (
                 <div className="w-5 h-5 flex items-center justify-center">
@@ -7168,10 +7209,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               {pendingMicRequest
                 ? 'Waiting for host approval...'
                 : micEnabled
-                ? 'Mute microphone'
-                : webinarMode && !isHost && !micPermissionGranted
-                ? 'Request host to unmute'
-                : 'Unmute microphone'}
+                  ? 'Mute microphone'
+                  : webinarMode && !isHost && !micPermissionGranted
+                    ? 'Request host to unmute'
+                    : 'Unmute microphone'}
             </span>
           </div>
 
@@ -7180,13 +7221,12 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             <button
               type="button"
               onClick={toggleCam}
-              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${
-                pendingCamRequest
+              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${pendingCamRequest
                   ? 'bg-purple-900/60 text-purple-200 border-purple-400 animate-pulse ring-2 ring-purple-500/50 shadow-lg shadow-purple-500/20'
                   : camEnabled
-                  ? 'bg-slate-800/90 hover:bg-slate-700 text-white border-white/10'
-                  : 'bg-red-600 hover:bg-red-700 text-white border-red-500/50 shadow-lg shadow-red-600/30'
-              }`}
+                    ? 'bg-slate-800/90 hover:bg-slate-700 text-white border-white/10'
+                    : 'bg-red-600 hover:bg-red-700 text-white border-red-500/50 shadow-lg shadow-red-600/30'
+                }`}
             >
               {pendingCamRequest ? (
                 <div className="w-5 h-5 flex items-center justify-center">
@@ -7202,10 +7242,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               {pendingCamRequest
                 ? 'Waiting for host approval...'
                 : camEnabled
-                ? 'Turn off camera'
-                : webinarMode && !isHost && !camPermissionGranted
-                ? 'Request host to turn on camera'
-                : 'Turn on camera'}
+                  ? 'Turn off camera'
+                  : webinarMode && !isHost && !camPermissionGranted
+                    ? 'Request host to turn on camera'
+                    : 'Turn on camera'}
             </span>
           </div>
 
@@ -7214,11 +7254,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             <button
               type="button"
               onClick={toggleScreenShare}
-              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${
-                isScreenSharing
+              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${isScreenSharing
                   ? 'bg-blue-600 text-white border-blue-500 shadow-lg shadow-blue-500/30'
                   : 'bg-slate-800/90 hover:bg-slate-700 text-white border-white/10'
-              }`}
+                }`}
             >
               <MonitorUp className="w-5 h-5" />
             </button>
@@ -7232,11 +7271,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             <button
               type="button"
               onClick={togglePictureInPicture}
-              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${
-                isPiPActive
+              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${isPiPActive
                   ? 'bg-blue-600 text-white border-blue-500 shadow-lg shadow-blue-500/30'
                   : 'bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white border-white/10'
-              }`}
+                }`}
             >
               <PictureInPicture2 className="w-5 h-5" />
             </button>
@@ -7251,11 +7289,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
               <button
                 type="button"
                 onClick={isRecording ? stopBrowserRecording : startBrowserRecording}
-                className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${
-                  isRecording
+                className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${isRecording
                     ? 'bg-red-600 text-white border-red-500 animate-pulse shadow-lg shadow-red-600/30'
                     : 'bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white border-white/10'
-                }`}
+                  }`}
               >
                 <Disc className="w-5 h-5" />
               </button>
@@ -7270,11 +7307,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
             <button
               type="button"
               onClick={toggleHandRaise}
-              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${
-                handRaised
+              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${handRaised
                   ? 'bg-amber-500 text-slate-950 font-bold border-amber-400 shadow-lg shadow-amber-500/30'
                   : 'bg-slate-800/90 hover:bg-slate-700 text-white border-white/10'
-              }`}
+                }`}
             >
               <Hand className="w-5 h-5" />
             </button>
@@ -7291,11 +7327,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                 triggerHaptic('light');
                 setShowReactionsPicker(!showReactionsPicker);
               }}
-              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${
-                showReactionsPicker
+              className={`p-2.5 sm:p-3.5 rounded-2xl transition-all active:scale-95 border ${showReactionsPicker
                   ? 'bg-blue-600 text-white border-blue-500'
                   : 'bg-slate-800/90 hover:bg-slate-700 text-white border-white/10'
-              }`}
+                }`}
             >
               <Smile className="w-5 h-5" />
             </button>
@@ -7329,11 +7364,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                 triggerHaptic('light');
                 setActivePanel(activePanel === 'people' ? null : 'people');
               }}
-              className={`p-2.5 rounded-xl transition-colors relative ${
-                activePanel === 'people'
+              className={`p-2.5 rounded-xl transition-colors relative ${activePanel === 'people'
                   ? 'bg-blue-600 text-white'
                   : 'hover:bg-slate-800 text-slate-400 hover:text-white'
-              }`}
+                }`}
             >
               <Users className="w-5 h-5" />
               {pendingRequests.length > 0 && isHost && (
@@ -7353,11 +7387,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                 setActivePanel(activePanel === 'chat' ? null : 'chat');
                 setUnreadChat(false);
               }}
-              className={`p-2.5 rounded-xl transition-colors relative ${
-                activePanel === 'chat'
+              className={`p-2.5 rounded-xl transition-colors relative ${activePanel === 'chat'
                   ? 'bg-blue-600 text-white'
                   : 'hover:bg-slate-800 text-slate-400 hover:text-white'
-              }`}
+                }`}
             >
               <MessageSquare className="w-5 h-5" />
               {unreadChat && (
@@ -7376,11 +7409,10 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                 triggerHaptic('light');
                 setActivePanel(activePanel === 'notes' ? null : 'notes');
               }}
-              className={`p-2.5 rounded-xl transition-colors relative ${
-                activePanel === 'notes'
+              className={`p-2.5 rounded-xl transition-colors relative ${activePanel === 'notes'
                   ? 'bg-blue-600 text-white'
                   : 'hover:bg-slate-800 text-slate-400 hover:text-white'
-              }`}
+                }`}
             >
               <FileText className="w-5 h-5" />
               {meetingNotes.length > 1 && (
@@ -7633,8 +7665,8 @@ function MeetContent({ params }: { params: { meetingId: string } }) {
                   {pendingMicRequest && pendingCamRequest
                     ? 'Requesting permission for mic and camera'
                     : pendingMicRequest
-                    ? 'Requesting permission to unmute microphone'
-                    : 'Requesting permission to turn on camera'}
+                      ? 'Requesting permission to unmute microphone'
+                      : 'Requesting permission to turn on camera'}
                 </p>
               </div>
             </div>

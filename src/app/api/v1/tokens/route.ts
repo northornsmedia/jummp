@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { AccessToken } from 'livekit-server-sdk';
 import { verifyDeveloperApiKey } from '@/lib/developerAuth';
 import { verifyRoomHostPassword } from '@/lib/hostPassword';
+import { resolveRoomExpiration } from '@/lib/roomExpiration';
 import { createMeetingCapability, verifyMeetingCapability } from '@/lib/meetingAuth';
 
 export const runtime = 'nodejs';
@@ -33,6 +34,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: 'Missing required fields: room and name' },
       { status: 400 }
+    );
+  }
+
+  const expToken =
+    (typeof body.exp === 'string' ? body.exp : null) ||
+    req.nextUrl.searchParams.get('exp');
+  const expInfo = await resolveRoomExpiration(room, expToken);
+  if (expInfo.expired) {
+    return NextResponse.json(
+      { error: 'This room is no longer available' },
+      { status: 410 }
     );
   }
 
